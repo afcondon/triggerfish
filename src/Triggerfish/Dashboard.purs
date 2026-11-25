@@ -4,13 +4,13 @@
 -- | First build, the three parts AC marked core:
 -- |
 -- |   * **transport and mode** (1a–1d): which machines are open, each one's play
--- |     and stop, the tempo and Link, Solo/Atlantis for every page, Panic;
+-- |     and stop, the tempo and Link, Solo/Atlantis for every page, Hush;
 -- |   * **routing** (2a): the whole table, every source, in one place;
 -- |   * **status and stage** (3a, 4a): the rig link, and each machine's preset.
 -- |
 -- | It reaches the machines' pages over the tab bus (`Binnacle.TabBus`), which
 -- | needs no rig, and the mode through the shared store. It has its own rig socket
--- | for the clock, Panic and auditioning a leg. It plays nothing itself.
+-- | for the clock, Hush and auditioning a leg. It plays nothing itself.
 -- |
 -- | Each machine keeps its nameplate from the identity study: its own colour,
 -- | face and fish. Everything else is standard, and styled by `dashboard.html`.
@@ -217,7 +217,7 @@ data Action
   | Command String Boolean
   | StopAll
   | LoopToggle String Int Boolean  -- a loop's starfish: start it, or stop it
-  | Panic
+  | Hush
   | RoutingStored
   | SetPorts (Array String)
   | FromHash String
@@ -417,11 +417,11 @@ handleAction = case _ of
     unless (null (liveBanks st)) (handleAction (Command "selene" false))
 
   -- Kill every voice on the rig, orphans included, and stop every page's
-  -- transport. The same PANIC as each page's, for all of them at once.
-  Panic -> do
+  -- transport. The same Hush as each page's, for all of them at once.
+  Hush -> do
     st <- H.get
     for_ st.rig \bin -> liftEffect $ Transport.send (Binnacle.socket bin) "hush"
-    post Bus.Panic
+    post Bus.Hush
 
   RoutingStored -> do
     mtbl <- liftEffect RStore.load
@@ -1020,7 +1020,7 @@ xrayStrip st = case st.bosun of
     | st.confirmingDown =
         HH.span [ cls "xray-confirm" ]
           [ HH.text "Stop every daemon? "
-          , HH.button [ cls "btn small panic", HE.onClick \_ -> RigGroup "down" ] [ HH.text "Lower the rig" ]
+          , HH.button [ cls "btn small alarm", HE.onClick \_ -> RigGroup "down" ] [ HH.text "Lower the rig" ]
           , HH.button [ cls "btn small", HE.onClick \_ -> ConfirmDown false ] [ HH.text "Keep it up" ]
           ]
     | otherwise = HH.button [ cls "btn small", HE.onClick \_ -> ConfirmDown true ] [ HH.text "Lower the rig…" ]
@@ -1062,7 +1062,7 @@ topBar st =
         , maybe (HH.text "") (TempoWidget.view (Just { bump: BumpTempo, set: SetTempo })) st.clock
         , linkHealth st
         , HH.button [ cls "btn", HE.onClick \_ -> StopAll, HP.disabled (not (Array.any (playing st) machines)) ] [ HH.text "■ Stop all" ]
-        , HH.button [ cls "btn panic", HE.onClick \_ -> Panic ] [ HH.text "Panic" ]
+        , HH.button [ cls "btn alarm", HE.onClick \_ -> Hush ] [ HH.text "Hush" ]
         ]
         )
     , machineBar st

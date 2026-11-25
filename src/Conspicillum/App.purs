@@ -12,7 +12,7 @@
 -- |
 -- | It runs in the machines' shell (`Triggerfish.Standalone`, since
 -- | 2026-10-29; it was a page of its own before): the shell's bar carries the
--- | views, Play and Stop, Panic and ⓘ; its drawer on the left lists the
+-- | views, Play and Stop, Hush and ⓘ; its drawer on the left lists the
 -- | presets (`AskBrowser`), and its drawer on the right is Limulus. What is
 -- | Conspicillum's own stays here: the scene, the shelf and library in
 -- | Amphora, and the stage entry the rig keeps for it (`Conspicillum.Stage`),
@@ -874,7 +874,7 @@ type M = H.HalogenM State Action Slots Output Aff
 
 handleQuery :: forall a. SQ.Query a -> M (Maybe a)
 handleQuery = case _ of
-  -- The shell's transport: Play and Stop, the dashboard's, Panic.
+  -- The shell's transport: Play and Stop, the dashboard's, Hush.
   SQ.SetSounding s next -> do
     play (s /= Silent)
     pure (Just next)

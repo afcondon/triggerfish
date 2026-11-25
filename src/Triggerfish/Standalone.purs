@@ -17,7 +17,7 @@
 -- |   * the machine's stage slot: its chip and whether it sounds, recorded on
 -- |     the rig whenever either changes (`Triggerfish.Stage`), for the dashboard;
 -- |   * the tab bus (`Binnacle.TabBus`): the same state announced to the
--- |     dashboard tab to tab, and its play, stop and Panic obeyed. The mode
+-- |     dashboard tab to tab, and its play, stop and Hush obeyed. The mode
 -- |     follows the dashboard's switch through the store.
 -- |
 -- | What spans machines (scenes, macro lanes, the library manager) belongs to the
@@ -202,7 +202,7 @@ data Action o
   | TypeTempo String
   | ClockTick
   | Capture
-  | Panic
+  | Hush
   | RigHushed
   | RigPlayed
   | RigLine String
@@ -269,7 +269,7 @@ handleAction cfg = case _ of
   Init -> do
     now <- liftEffect dateNow
     H.modify_ _ { freeT0 = now * 1000.0 }
-    -- The page's own rig socket, for PANIC, as in the Triggerfish shell.
+    -- The page's own rig socket, for Hush, as in the Triggerfish shell.
     bpm <- liftEffect $ fromMaybe 120.0 <$> Tempo.load
     rig <- liftEffect $ Binnacle.connect { url: Web.rigUrl rigUrl, tempo: bpm }
     H.modify_ _ { rig = Just rig, bpm = bpm }
@@ -492,7 +492,7 @@ handleAction cfg = case _ of
     whenM (H.gets _.playing) do
       H.modify_ _ { playing = false }
       pushSounding cfg
-  Panic -> do
+  Hush -> do
     st <- H.get
     for_ st.rig \bin -> liftEffect $ Transport.send (Binnacle.socket bin) "hush"
     H.modify_ _ { playing = false }
@@ -530,7 +530,7 @@ handleAction cfg = case _ of
       Bus.Play m | cfg.playable && mine m && not st.playing -> handleAction cfg TogglePlay
       Bus.Stop m | cfg.playable && mine m && st.playing -> handleAction cfg TogglePlay
       -- The dashboard hushes the rig itself; here only the local transport stops.
-      Bus.Panic -> do
+      Bus.Hush -> do
         H.modify_ _ { playing = false }
         pushSounding cfg
       Bus.Hello -> announce cfg
@@ -916,7 +916,7 @@ bar cfg st =
       <> maybe [] machineControls st.machineBar
       <> [ HH.span [ style "flex:1" ] [] ]
       <> maybe [] machineRight st.machineBar
-      <> [ button "Panic" Panic ]
+      <> [ button "Hush" Hush ]
     )
   where
   -- A learn under way: the rig sends this signal's CC and no other MIDI.

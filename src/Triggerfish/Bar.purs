@@ -62,7 +62,7 @@ type Bar =
 -- | letter inked; `playing` lights its ■.
 type Layer = { id :: String, label :: String, inHand :: Boolean, playing :: Boolean, tip :: String }
 
--- | A dropdown at the bar's right, before Panic (Vetula's key and scale,
+-- | A dropdown at the bar's right, before Hush (Vetula's key and scale,
 -- | 2026-10-08): the shell draws it, and a choice arrives as `pick:ID:VALUE`.
 type Picker = { id :: String, input :: Select.Input }
 
