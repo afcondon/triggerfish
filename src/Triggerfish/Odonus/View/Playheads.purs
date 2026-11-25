@@ -63,14 +63,14 @@ lineUnison unisonMask odo =
            [ HE.onClick \_ -> ToggleUnisonGroup g.bit
            , HP.title ((if on then "copied: " else "kept: ") <> g.tip)
            , style $ "padding:2px 5px;border:1px solid #a8a392;border-radius:4px;cursor:pointer;font-family:Georgia,serif;font-size:8px;letter-spacing:0.05em;"
-               <> (if on then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:linear-gradient(#efece1,#ddd9cb);color:#8a8473") ]
+               <> (if on then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:linear-gradient(var(--od-paper),var(--od-rule));color:#8a8473") ]
            [ HH.text g.label ]
     unisonButton h =
       HH.button
         [ HE.onClick \_ -> UnifyHeads h
         , HP.title (if lit == 0 then "nothing lit to copy" else "copy head " <> roman h <> " to every head: what is lit beside")
         , style $ "width:24px;height:19px;padding:0;border:1px solid #a8a392;border-radius:4px;cursor:pointer;"
-            <> "background:linear-gradient(#efece1,#ddd9cb);font-family:Georgia,serif;font-size:9px;font-weight:bold;color:" <> headColor h
+            <> "background:linear-gradient(var(--od-paper),var(--od-rule));font-family:Georgia,serif;font-size:9px;font-weight:bold;color:" <> headColor h
             <> (if lit == 0 then ";opacity:0.4" else "") ]
         [ HH.text (roman h) ]
   in
@@ -133,7 +133,7 @@ phasingBlock unisonMask odo =
       [ HE.onClick \_ -> UnifyHeads h
       , HP.title (if unisonMask == 0 then "nothing lit below to copy" else "copy head " <> roman h <> " to every head: the groups lit below")
       , style $ "height:17px;padding:0;border:1px solid #a8a392;border-radius:4px;cursor:pointer;"
-          <> "background:linear-gradient(#efece1,#ddd9cb);font-family:Georgia,serif;font-size:9px;font-weight:bold;color:" <> headColor h
+          <> "background:linear-gradient(var(--od-paper),var(--od-rule));font-family:Georgia,serif;font-size:9px;font-weight:bold;color:" <> headColor h
           <> (if unisonMask == 0 then ";opacity:0.4" else "") ]
       [ HH.text (roman h) ]
 
@@ -166,7 +166,7 @@ unisonGroups mask =
     "padding:2px 5px;border:1px solid #a8a392;border-radius:4px;cursor:pointer;"
       <> "font-family:Georgia,serif;font-size:8px;letter-spacing:0.05em;"
       <> (if on then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12"
-                else "background:linear-gradient(#efece1,#ddd9cb);color:#8a8473")
+                else "background:linear-gradient(var(--od-paper),var(--od-rule));color:#8a8473")
   group g =
     let on = (mask `div` g.bit) `mod` 2 == 1
     in
@@ -197,7 +197,7 @@ comboSwitch cur n =
   in HH.div
        [ HE.onClick \_ -> SetHeadMask n
        , style $ "display:flex;gap:2px;align-items:center;justify-content:center;height:18px;"
-           <> "border-radius:5px;cursor:pointer;background:#cbc6b6;box-shadow:0 0 0 1px "
+           <> "border-radius:5px;cursor:pointer;background:var(--od-strip);box-shadow:0 0 0 1px "
            <> (if live then "#3f3c33,0 0 0 2px #3f3c3355" else "#00000018")
        ]
        (map (\h -> comboBar (and (shr n h) 1 == 1) h) (range 0 3))
@@ -230,7 +230,7 @@ headStrip s h hd =
     pat = fromMaybe { name: "?", order: [] } (M.patternLibrary !! hd.patternIx)
   in
     HH.div
-      [ style $ "display:flex;flex-direction:column;gap:5px;padding:6px 10px;border-radius:8px;background:#cbc6b6;box-shadow:0 0 0 1px " <> col <> "66;" <> dim ]
+      [ style $ "display:flex;flex-direction:column;gap:5px;padding:6px 10px;border-radius:8px;background:var(--od-strip);box-shadow:0 0 0 1px " <> col <> "66;" <> dim ]
       -- TOP TIER: engage/bypass in the top-left corner, then SPEED as one wide row.
       [ HH.div [ style "display:flex;align-items:center;gap:12px" ]
           [ muteBlock h hd col
@@ -377,7 +377,7 @@ speedChip h cur col ix val =
            <> "cursor:pointer;line-height:1;font-family:'SF Mono',Menlo,monospace;font-size:10px;color:"
            <> (if active then "#1c1a12" else "#6a6456")
            <> ";background:" <> (if active then "linear-gradient(" <> col <> "," <> col <> ")"
-                                 else "linear-gradient(#efece1,#ddd9cb)") ]
+                                 else "linear-gradient(var(--od-paper),var(--od-rule))") ]
        [ HH.text (rateLabel val) ]
 
 -- | Direction as a three-way radio under the pattern thumbnail (→ forward,
@@ -430,7 +430,7 @@ dirBtn glyph active col act =
     [ HE.onClick \_ -> act
     , style $ "flex:1;padding:2px 0;border:1px solid #a8a392;border-radius:4px;cursor:pointer;line-height:1;"
         <> "font-size:11px;color:" <> (if active then "#1c1a12" else "#6a6456")
-        <> ";background:" <> (if active then "linear-gradient(" <> col <> "," <> col <> ")" else "linear-gradient(#efece1,#ddd9cb)") ]
+        <> ";background:" <> (if active then "linear-gradient(" <> col <> "," <> col <> ")" else "linear-gradient(var(--od-paper),var(--od-rule))") ]
     [ HH.text glyph ]
 
 muteBlock :: forall m. Int -> M.Head -> String -> H.ComponentHTML Action Slots m

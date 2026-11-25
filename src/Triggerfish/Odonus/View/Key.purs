@@ -147,7 +147,7 @@ quantPieces s = case _ of
     HH.select
       [ HE.onValueChange PickScale, selectStyle "max-width:170px" ]
       (map (\t -> HH.option [ HP.value t.name, HP.selected (t.name == ctx.name) ] [ HH.text t.name ]) scaleTypes)
-  selectStyle w = style $ "font-family:Georgia,serif;font-size:13px;color:#2a271e;background:#efece1;border:1px solid #00000026;border-radius:4px;padding:1px 3px;" <> w
+  selectStyle w = style $ "font-family:Georgia,serif;font-size:13px;color:#2a271e;background:var(--od-paper);border:1px solid #00000026;border-radius:4px;padding:1px 3px;" <> w
   outToggle =
     HH.div [ style "display:flex;border:1px solid #00000026;border-radius:5px;overflow:hidden" ]
       [ seg (not outChromatic) "the grid\x2019s set" (SetOutChromatic false)
@@ -158,13 +158,13 @@ quantPieces s = case _ of
     HH.button
       [ HE.onClick \_ -> Unroute i
       , HH.attr (HH.AttrName "title") "Unplug this route: Odonus chooses for itself again"
-      , style "border:1px solid #00000026;border-radius:4px;padding:0 6px;cursor:pointer;font-family:Georgia,serif;font-size:12px;background:#efece1;color:#5a564b" ]
+      , style "border:1px solid #00000026;border-radius:4px;padding:0 6px;cursor:pointer;font-family:Georgia,serif;font-size:12px;background:var(--od-paper);color:#5a564b" ]
       [ HH.text "\x00d7 own" ]
   seg on label act =
     HH.button
       [ HE.onClick \_ -> act
       , style $ "border:none;padding:2px 9px;cursor:pointer;font-family:Georgia,serif;font-size:12px;"
-          <> (if on then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:#efece1;color:#5a564b") ]
+          <> (if on then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:var(--od-paper);color:#5a564b") ]
       [ HH.text label ]
   piece label body tip =
     HH.div [ style "display:flex;align-items:center;gap:8px;min-width:0;margin:-6px 0 14px;padding-bottom:10px;border-bottom:1px solid #00000018", HH.attr (HH.AttrName "title") tip ]

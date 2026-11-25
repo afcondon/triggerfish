@@ -2076,7 +2076,8 @@ render s =
     -- switch is in the nav (`stageTabs`), not floating over the surface.
     [ style $ "position:fixed;top:var(--tf-bar);left:var(--tf-left,0px);right:var(--tf-right,0px);bottom:0;overflow:hidden;"
         <> "user-select:none;-webkit-user-select:none;"
-        <> "background:#b7b1a0;font-family:Georgia,serif" ]
+        <> surfaces s.material
+        <> "background:var(--od-ground);font-family:Georgia,serif" ]
     [ riverControls s
     , case s.stage of
         -- KEY carries the SCENES song machinery in one merged column (#139); it now
@@ -2091,6 +2092,19 @@ render s =
         Review -> replayPanel s
     , if s.voicesOpen then voicesModal (effectiveSim s).odo else HH.text ""
     ]
+
+-- | **The page's surfaces, by machine** (AC, 2026-11-16): the views paint
+-- | their panels, rules and strips with these variables, so Melichthys is
+-- | told apart from Odonus by its paper alone, whiter where Odonus is beige.
+-- | The inks and the accents are the same on both.
+surfaces :: Material -> String
+surfaces = case _ of
+  Grid ->
+    "--od-ground:#b7b1a0;--od-paper:#efece1;--od-paper-dim:#e9e5d8;--od-paper-shade:#e6e2d4;"
+      <> "--od-highlight:#e6dfc8;--od-rule:#ddd9cb;--od-rule-deep:#cfcabb;--od-strip:#cbc6b6;--od-strip-deep:#c4bfb0;"
+  Line ->
+    "--od-ground:#cdcecf;--od-paper:#fdfdfb;--od-paper-dim:#f3f3f1;--od-paper-shade:#efefec;"
+      <> "--od-highlight:#efe9d6;--od-rule:#e4e4e1;--od-rule-deep:#d8d8d5;--od-strip:#d4d4d1;--od-strip-deep:#cacac7;"
 
 -- | Each voice's calibration for a poly instrument, by the labels DeepStar
 -- | files them under, from the `vco-calibrations` fetch (none: nominal).

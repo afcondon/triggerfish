@@ -90,7 +90,7 @@ drawRow s =
               [ HE.onClick \_ -> RestartLine
               , HP.title (if s.entriesMoved then "an entry was moved: start the heads again to hear it" else "every head back to the start of the line, each coming in at its entry")
               , style $ "padding:5px 12px;border:1px solid #a8a392;border-radius:5px;cursor:pointer;white-space:nowrap;font-family:Georgia,serif;font-size:10px;letter-spacing:0.08em;"
-                  <> (if s.entriesMoved then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:linear-gradient(#efece1,#ddd9cb);color:#3f3c33") ]
+                  <> (if s.entriesMoved then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12" else "background:linear-gradient(var(--od-paper),var(--od-rule));color:#3f3c33") ]
               [ HH.text "↺ FROM THE TOP" ]
           ]
       ]
@@ -130,7 +130,7 @@ wavesRows l =
     in
       svgEl "svg"
         [ svgAttr "viewBox" "0 0 256 30", svgAttr "preserveAspectRatio" "none", svgAttr "width" "100%", svgAttr "height" "30"
-        , svgAttr "style" "flex:1;min-width:80px;background:#e6e2d4;border-radius:4px;box-shadow:inset 0 0 0 1px #00000014" ]
+        , svgAttr "style" "flex:1;min-width:80px;background:var(--od-paper-shade);border-radius:4px;box-shadow:inset 0 0 0 1px #00000014" ]
         [ svgEl "polyline"
             [ svgAttr "points" (joinWith " " points), svgAttr "fill" "none"
             , svgAttr "stroke" ink, svgAttr "stroke-width" "1.2", svgAttr "opacity" (if idle then "0.3" else "0.9")
@@ -164,7 +164,7 @@ groundRow s l =
             else bundleRebus (parseProgression g.source) ) )
     keyOf g = HH.span [ style "font-family:Georgia,serif;font-style:italic;font-size:11px;color:#5d584b;white-space:nowrap" ] [ HH.text g.keyLabel ]
     box lit = "display:inline-flex;align-items:center;gap:8px;padding:4px 9px;border-radius:6px;cursor:pointer;border:1px solid "
-      <> (if lit then "#8a7a4a;background:#e6dfc8" else "#00000026;background:#efece1")
+      <> (if lit then "#8a7a4a;background:var(--od-highlight)" else "#00000026;background:var(--od-paper)")
     plain t = HH.span [ style "font-family:Georgia,serif;font-size:12px;color:#5d584b" ] [ HH.text t ]
     choice g = HH.div
       [ HE.onClick \_ -> PickGround g.name, HP.title g.name, style (box (map _.name picked == Just g.name)) ]
@@ -269,7 +269,7 @@ strip odo line =
         svgEl "svg"
           [ svgAttr "viewBox" ("0 0 " <> num w <> " " <> num rowH), svgAttr "preserveAspectRatio" "none"
           , svgAttr "width" "100%", svgAttr "height" (num rowH)
-          , svgAttr "style" "display:block;background:#e6e2d4;border-radius:5px;margin-bottom:5px;box-shadow:inset 0 0 0 1px #00000014" ]
+          , svgAttr "style" "display:block;background:var(--od-paper-shade);border-radius:5px;margin-bottom:5px;box-shadow:inset 0 0 0 1px #00000014" ]
           (concatMap barLine (range 0 3) <> concatMap note inRow)
   in
     HH.div [ style "flex:1;min-height:0;overflow-y:auto" ] (map row (range 0 (rows - 1)))

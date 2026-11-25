@@ -47,7 +47,7 @@ voicesModal odo =
           []
       , HH.div
           [ style $ "position:relative;width:440px;max-width:calc(100vw - 32px);padding:16px 18px;border-radius:10px;"
-              <> "background:#e9e5d8;border:1px solid #a8a392;box-shadow:0 10px 30px rgba(0,0,0,0.25);font-family:Georgia,serif;color:#3f3c33" ]
+              <> "background:var(--od-paper-dim);border:1px solid #a8a392;box-shadow:0 10px 30px rgba(0,0,0,0.25);font-family:Georgia,serif;color:#3f3c33" ]
           [ HH.div [ style "display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px" ]
               [ HH.span [ style $ engrave <> ";font-size:12px" ] [ HH.text "VOICES" ]
               , HH.span [ style "font-size:11px;opacity:0.7" ]
@@ -119,5 +119,5 @@ pill txt lit act =
     [ HE.onClick \_ -> act
     , style $ "padding:3px 7px;border:1px solid #a8a392;border-radius:5px;cursor:pointer;font-family:Georgia,serif;font-size:11px;"
         <> (if lit then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12"
-                   else "background:linear-gradient(#efece1,#ddd9cb);color:#3f3c33") ]
+                   else "background:linear-gradient(var(--od-paper),var(--od-rule));color:#3f3c33") ]
     [ HH.text txt ]

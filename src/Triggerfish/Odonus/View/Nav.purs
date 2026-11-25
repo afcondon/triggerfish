@@ -74,7 +74,7 @@ routingReadout s =
   toggle label tip on =
     HH.button
       [ HP.title tip, HE.onClick \_ -> UseMidi on
-      , style $ engrave <> ";font-size:8px;letter-spacing:0.1em;color:#3f3c33;background:#e9e4d6;border:1px solid #00000026;border-radius:4px;padding:1px 6px;cursor:pointer" ]
+      , style $ engrave <> ";font-size:8px;letter-spacing:0.1em;color:#3f3c33;background:var(--od-paper-dim);border:1px solid #00000026;border-radius:4px;padding:1px 6px;cursor:pointer" ]
       [ HH.text label ]
   ports = { found: RO.portNames s.outs, rigUp: true }
   dead = concatMap (\h -> RM.unreachable ports s.routing (RM.SOdonusHead h)) (0 .. 3)
@@ -100,7 +100,7 @@ stageTabs s =
         , HE.onClick \_ -> SetStage target
         , style $ "padding:5px 14px;border:none;cursor:pointer;font-family:Georgia,serif;font-size:11px;letter-spacing:0.12em;"
             <> (if active then "background:linear-gradient(#c8a86a,#b8975a);color:#1c1a12;font-weight:600"
-                          else "background:linear-gradient(#e9e5d9,#dcd8c9);color:#5a564b") ]
+                          else "background:linear-gradient(var(--od-paper-dim),var(--od-rule));color:#5a564b") ]
         [ HH.text label ]
 
 -- | ◆ mark and the running counts — the stage controls, shared by PERFORM and

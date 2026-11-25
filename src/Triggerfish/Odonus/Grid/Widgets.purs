@@ -82,7 +82,7 @@ panelShell collapsed label sub widthCss body =
   else
     HH.div
       ( [ style $ widthCss <> ";height:calc(100vh - var(--tf-bar));box-sizing:border-box;overflow-y:auto;overflow-x:hidden;"
-          <> "background:linear-gradient(#dcd8c9,#cfcabb);border-left:1px solid #b3ae9c;"
+          <> "background:linear-gradient(var(--od-rule),var(--od-rule-deep));border-left:1px solid #b3ae9c;"
           <> "padding:18px 14px;display:flex;flex-direction:column" ] )
       ( [ HH.div
             [ HE.onClick \_ -> CollapsePanel label
@@ -125,7 +125,7 @@ tabBtn label active act =
     [ HE.onClick \_ -> act
     , style $ "flex:1;padding:5px 0;border:1px solid #a8a392;border-radius:5px;cursor:pointer;"
         <> "font-family:Georgia,serif;font-size:10px;color:" <> (if active then "#1c1a12" else "#3f3c33")
-        <> ";background:" <> (if active then "linear-gradient(#c8a86a,#b8975a)" else "linear-gradient(#efece1,#ddd9cb)") ]
+        <> ";background:" <> (if active then "linear-gradient(#c8a86a,#b8975a)" else "linear-gradient(var(--od-paper),var(--od-rule))") ]
     [ HH.text label ]
 
 -- | A one-shot that rolls something: a die where a word would be, the same
@@ -136,7 +136,7 @@ diceBtn tip act =
     [ HE.onClick \_ -> act
     , HP.title tip
     , style $ "flex:1;padding:4px 0;border:1px solid #a8a392;border-radius:5px;cursor:pointer;"
-        <> "font-size:11px;color:#3f3c33;background:linear-gradient(#efece1,#ddd9cb)" ]
+        <> "font-size:11px;color:#3f3c33;background:linear-gradient(var(--od-paper),var(--od-rule))" ]
     [ HH.i [ HP.attr (H.AttrName "class") "fa-solid fa-dice" ] [] ]
 
 octLabel :: Int -> String
@@ -147,7 +147,7 @@ stepBtn glyph act =
   HH.button
     [ HE.onClick \_ -> act
     , style $ "width:22px;height:22px;border:1px solid #a8a392;border-radius:5px;cursor:pointer;"
-        <> "background:linear-gradient(#efece1,#ddd9cb);font-family:Georgia,serif;font-size:13px;color:#3f3c33;line-height:1" ]
+        <> "background:linear-gradient(var(--od-paper),var(--od-rule));font-family:Georgia,serif;font-size:13px;color:#3f3c33;line-height:1" ]
     [ HH.text glyph ]
 
 headAt :: M.Odonus -> Int -> Maybe { idx :: Int, mute :: Boolean }
@@ -159,7 +159,7 @@ headAt o i = case findIndex (\hd -> hd.cursor == i) o.heads of
 -- | (AC, 2026-10-09: the moving rings belong to the grid, and on every card
 -- | at once they distract, and repaint every card on every step).
 cellPad :: String
-cellPad = "background:#cbc6b6;border-radius:7px;box-shadow:0 0 0 1px #a79f86"
+cellPad = "background:var(--od-strip);border-radius:7px;box-shadow:0 0 0 1px #a79f86"
 
 -- | The grid's cell chrome: the pad plus a head-presence ring (bright = a
 -- | playhead is here, dim = a muted one).
@@ -172,7 +172,7 @@ cellChrome odo i =
       Just r -> if r.mute then ",0 0 0 2px " <> ring <> "33" else ",0 0 0 3px " <> ring <> "66"
       Nothing -> ""
   in
-    "background:#cbc6b6;border-radius:7px;box-shadow:0 0 0 1px " <> ring <> glow
+    "background:var(--od-strip);border-radius:7px;box-shadow:0 0 0 1px " <> ring <> glow
 
 miniKnob :: forall m. KnobTarget -> Int -> String -> String -> String -> H.ComponentHTML Action Slots m
 miniKnob target val color topLabel valText =
@@ -221,7 +221,7 @@ led on kind =
     [ HE.onClick \_ -> ToggleGen kind
     , style $ "width:15px;height:15px;border-radius:50%;cursor:pointer;flex:0 0 auto;"
         <> "border:1px solid #a8a392;box-shadow:inset 0 1px 1px #00000022;background:"
-        <> (if on then "radial-gradient(circle at 35% 30%, #f0c25a, #b5832b)" else "#c4bfb0") ]
+        <> (if on then "radial-gradient(circle at 35% 30%, #f0c25a, #b5832b)" else "var(--od-strip-deep)") ]
     []
 
 -- | The mutation-depth number (how MUCH each change is), dragged vertically.

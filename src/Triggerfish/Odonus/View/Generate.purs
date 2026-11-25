@@ -80,7 +80,7 @@ velLimiter s =
         [ HE.onMouseDown \_ -> KnobDown target v
         , HP.title tip
         , style $ "position:absolute;top:-1px;width:10px;height:16px;margin-left:-5px;border-radius:3px;cursor:ew-resize;"
-            <> "border:1px solid #a8a392;background:linear-gradient(#efece1,#ddd9cb);box-shadow:0 1px 1px #00000022;"
+            <> "border:1px solid #a8a392;background:linear-gradient(var(--od-paper),var(--od-rule));box-shadow:0 1px 1px #00000022;"
             <> "left:" <> show (at v) <> "px;z-index:" <> (if front then "2" else "1") ]
         []
   in
@@ -90,7 +90,7 @@ velLimiter s =
           , HH.div [ style "position:relative;flex:none;width:140px;height:14px" ]
               [ HH.div [ style "position:absolute;left:0;right:0;top:5px;height:4px;border-radius:2px;background:#b4ae9c" ] []
               , HH.div
-                  [ style $ "position:absolute;top:5px;height:4px;border-radius:2px;background:" <> (if limiting then "#8a9d6b" else "#c4bfb0")
+                  [ style $ "position:absolute;top:5px;height:4px;border-radius:2px;background:" <> (if limiting then "#8a9d6b" else "var(--od-strip-deep)")
                       <> ";left:" <> show (at l.lo) <> "px;width:" <> show (at l.hi - at l.lo) <> "px" ] []
               , handle VelFloor l.lo "the quietest the VELOCITY source leaves a cell" (l.lo > 64)
               , handle VelCeiling l.hi "the loudest the VELOCITY source leaves a cell" (l.lo <= 64)
