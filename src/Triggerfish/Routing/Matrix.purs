@@ -60,6 +60,8 @@ type Env i =
   , ports :: Array String
   -- what Continuo is hosting, as it says; none when it does not answer
   , continuo :: Array Continuo.Layer
+  -- the output device Continuo is playing to
+  , continuoOutput :: Continuo.Output
   -- Vetula's cards' channels: each card is a row (`RM.cardSource`), routed
   -- like a head; its address, the channel, is set in its line
   , cards :: Array Int
@@ -74,6 +76,8 @@ type Env i =
   , onAudition :: RM.Destination -> i
   -- an instrument in Continuo (1 is the first) and its new level or pan
   , onMix :: Int -> Continuo.Mix -> i
+  -- every note off in Continuo
+  , onPanic :: i
   , onGrid :: Grid -> i
   , onFold :: Boolean -> i
   , onClose :: i
@@ -484,7 +488,13 @@ view grid env =
     in
       if null here then HH.p [ cls "matrix-hint" ] [ HH.text "Continuo is not answering: start it from the chart, and its instruments appear here." ]
       else HH.div_
-        [ HH.p [ cls "matrix-hint" ] [ HH.text "Click an empty cell to play a voice on an instrument, its × to stop. Below, where each instrument sits in Continuo's mix; it lasts until Continuo restarts." ]
+        [ HH.p [ cls "matrix-hint" ] [ HH.text "Click an empty cell to play a voice on an instrument, its × to stop. Below, where each instrument sits in Continuo's mix. Continuo remembers both across restarts." ]
+        , HH.p [ cls "matrix-hint" ] [ HH.text (case env.continuoOutput of
+            Continuo.Device name -> "Continuo is playing to " <> name <> "."
+            Continuo.DefaultOutput -> "Continuo is playing to the output that was the Mac's default when it started; it does not follow a change."
+            Continuo.Unanswered -> "") ]
+        , HH.div [ cls "presets" ]
+            [ HH.button [ HE.onClick \_ -> env.onPanic, HP.title "every note off in every instrument: for a note that will not stop" ] [ HH.text "all notes off" ] ]
         , HH.table [ cls "sheet" ]
             [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) [ "instrument", "level", "", "pan", "", "" ]) ]
             , HH.tbody_ (map mixRow here)

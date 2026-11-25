@@ -19,3 +19,18 @@ export const mixImpl = (url) => (body) => (done) => () => {
     .catch(() => [])
     .then((layers) => done(layers)());
 };
+
+// Every note off in every instrument.
+export const panicImpl = (url) => () => {
+  fetch(url, { method: "POST" }).catch(() => {});
+};
+
+// Where Continuo is playing: the output device it opened, "" when it took
+// the Mac's default at start; null when Continuo does not answer.
+export const outputImpl = (url) => (done) => () => {
+  fetch(url, { cache: "no-cache" })
+    .then((r) => (r.ok ? r.json() : { up: false }))
+    .then((d) => (d.up ? (typeof d.device === "string" ? d.device : "") : null))
+    .catch(() => null)
+    .then((o) => done(o)());
+};

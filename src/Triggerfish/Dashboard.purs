@@ -160,6 +160,7 @@ type State =
   , ports :: Array String
   , sampleSets :: Array SampleSet
   , continuo :: Array Continuo.Layer
+  , continuoOutput :: Continuo.Output
   , hot :: Maybe String      -- the machine hovered on the chart
   , router :: Router.Router  -- the harmony routes, as the rig's stage holds them
   -- the notes or drums matrix, when open, its picked cell and lit column
@@ -236,6 +237,7 @@ data Action
   | KeyDown KeyboardEvent
   | Audition RM.Destination
   | Mix Int Continuo.Mix
+  | ContinuoPanic
   | Edits (Array RE.Edit)
   | ChartLink String String
   | ShowRelays Boolean
@@ -262,7 +264,7 @@ component = H.mkComponent
   { initialState: \_ ->
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
-      , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], hot: Nothing, router: Router.initial
+      , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
       , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
@@ -462,6 +464,8 @@ handleAction = case _ of
   BosunPoll -> void $ H.fork do
     hosted <- liftAff Continuo.layers
     H.modify_ \s -> if s.continuo == hosted then s else s { continuo = hosted }
+    out <- liftAff Continuo.output
+    H.modify_ \s -> if s.continuoOutput == out then s else s { continuoOutput = out }
     h <- liftAff Bosun.state
     now <- liftEffect dateNow
     st <- H.get
@@ -600,6 +604,7 @@ handleAction = case _ of
   Audition dest -> for_ (RO.auditionLine dest) sendRig
   -- An instrument's level or pan in Continuo: say it, and show what Continuo
   -- then holds. No answer leaves what is shown alone.
+  ContinuoPanic -> liftEffect Continuo.panic
   Mix layer change -> do
     hosted <- liftAff (Continuo.mix layer change)
     unless (null hosted) (H.modify_ _ { continuo = hosted })
@@ -680,9 +685,9 @@ render st =
     , case st.matrix of
         Nothing -> HH.text ""
         Just g -> Matrix.view g
-          { table: st.table, ports: st.ports, continuo: st.continuo, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
+          { table: st.table, ports: st.ports, continuo: st.continuo, continuoOutput: st.continuoOutput, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums
-          , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix
+          , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
           , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix }
     ]
 

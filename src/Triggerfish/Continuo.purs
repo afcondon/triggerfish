@@ -3,12 +3,14 @@
 -- | server at `/api/continuo`, since a page cannot open its control socket).
 -- | The routing matrix draws a column for each instrument from this, so a
 -- | voice can only be sent where something is listening.
-module Triggerfish.Continuo (Layer, Mix(..), layers, mix, split, channels, instrumentOn) where
+module Triggerfish.Continuo (Layer, Mix(..), Output(..), layers, output, mix, panic, split, channels, instrumentOn) where
 
 import Prelude
 
 import Data.Array (all, filter, nub, null, sort)
 import Data.Either (Either(..))
+import Data.Maybe (Maybe(..))
+import Data.Nullable (Nullable, toMaybe)
 import Data.String (joinWith)
 import Effect (Effect)
 import Effect.Aff (Aff, makeAff, nonCanceler)
@@ -22,6 +24,13 @@ type Layer = { name :: String, channel :: Int, levelDb :: Number, pan :: Number 
 data Mix = Level Number | Pan Number
 
 foreign import layersImpl :: String -> (Array Layer -> Effect Unit) -> Effect Unit
+foreign import panicImpl :: String -> Effect Unit
+
+-- | Every note off in every instrument: the cure for a stuck note, which a
+-- | restart used to be.
+panic :: Effect Unit
+panic = panicImpl "/api/continuo/panic"
+
 foreign import mixImpl :: forall body. String -> body -> (Array Layer -> Effect Unit) -> Effect Unit
 
 -- | Set the level or pan of the instrument at `layer` (1 is the first).
@@ -31,6 +40,24 @@ mix layer change = makeAff \done -> do
   case change of
     Level db -> mixImpl "/api/continuo/mix" { layer, levelDb: db } (done <<< Right)
     Pan p -> mixImpl "/api/continuo/mix" { layer, pan: p } (done <<< Right)
+  pure nonCanceler
+
+-- | **Where Continuo is playing**: the output device it opened, as its
+-- | `status` names it. Shown so a silent Continuo can be told apart from one
+-- | playing somewhere you are not listening (another device, or the default
+-- | output it took at start and never left).
+data Output = Unanswered | DefaultOutput | Device String
+
+derive instance Eq Output
+
+foreign import outputImpl :: String -> (Nullable String -> Effect Unit) -> Effect Unit
+
+output :: Aff Output
+output = makeAff \done -> do
+  outputImpl "/api/continuo" \o -> done (Right (case toMaybe o of
+    Nothing -> Unanswered
+    Just "" -> DefaultOutput
+    Just name -> Device name))
   pure nonCanceler
 
 -- | Every instrument, or none when Continuo does not answer.
