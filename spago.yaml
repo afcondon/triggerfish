@@ -80,11 +80,9 @@ workspace:
     reef:
       path: ../../reef
     # The glyph substrate, extracted 2026-09-13 so Quadrat can mint the SAME
-    # identities from the same content. Path-dep during dev; it is deliberately
-    # tiny and registry-shaped, so it can be published the moment a second repo
-    # actually depends on it.
-    rebus:
-      path: ../../../code-typography/rebus
+    # identities from the same content. The registry version (published
+    # 2026-11-28), no longer by path.
+    rebus: "0.1.0"
     binnacle:
       path: ../binnacle
     # Amphora's HTTP API, described once (amphora/api); the pages ask its
