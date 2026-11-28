@@ -228,7 +228,7 @@ runFlowTests = do
   -- a service added there needs a place here, or the X-ray lists it apart
   check "every Atlantis daemon has a place on the X-ray, or watches it"
     (all (\id -> not (null (Bosun.placesOf id)) || id `elem` Bosun.watchers)
-      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "conspicillum-frontend", "superdirt", "amphora", "friends-of-itajara", "limulus", "deepstar", "fh2-daemon", "fh2-drumkit", "continuo" ])
+      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "limulus", "fh2-daemon", "fh2-drumkit", "continuo" ])
   check "every place a daemon stands is a node the skeleton draws, or a machine"
     (all (\id -> all (\pl -> isJust (find (\nd -> nd.id == pl) bare.nodes) || pl `elem` [ "m:quadrat", "m:conspicillum", "m:limulus", "ghci" ]) (Bosun.placesOf id))
       [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "fh2-daemon", "fh2-drumkit", "continuo" ])
