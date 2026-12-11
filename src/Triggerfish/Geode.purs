@@ -7,14 +7,24 @@
 -- | own origin (the Atlantis fixture mounts it on :3023), and `Geode.Audio`
 -- | imports the loader from there at run time.
 -- |
--- | ## One note, one module
+-- | ## Synths: one note, one module
 -- |
--- | A firmware instance is one module: it holds one pitch, set by a param that
--- | lands at the start of a 128-frame quantum. Two notes sent to one instance in
--- | the same quantum would both strike the second pitch, so a chord collapses to
--- | a unison. Each firmware is therefore a small RACK of identical modules, and
--- | each note goes to the module idle longest, so a chord's notes land on
--- | different modules and a note rings on while the next is played.
+-- | What is played is a SYNTH (`Triggerfish.Geode.Synth`): a firmware, a patch
+-- | and a pool of voices, addressed by name. A firmware instance is one module:
+-- | it holds one pitch, set by a param that lands at the start of a 128-frame
+-- | quantum, so two notes sent to one instance in one quantum would both strike
+-- | the second pitch. Each synth is therefore a RACK of modules, one per voice,
+-- | and reef's allocator (`Reef.Voices`, the same one the BEAM runs) picks which
+-- | module takes a note: round-robin, random, lowest free, and what to steal.
+-- | This module only realises the choice.
+-- |
+-- | ## Params by name
+-- |
+-- | A patch names its params as geode-web's `firmwares.js` does, including the
+-- | ones the hardware panel never had. The modules are loaded through `Named`, a
+-- | `Panel` whose param IS its name; the typed panels (`Geode.Obsidian` and the
+-- | rest) still supply the names this module sets itself, so a renamed param
+-- | fails the build here rather than going quiet.
 -- |
 -- | ## Notes have ends
 -- |
@@ -40,16 +50,22 @@ module Triggerfish.Geode
   , play
   , silence
   , warm
+  , refresh
+  , hostOwned
   ) where
 
 import Prelude
 
-import Data.Array (mapWithIndex, replicate, updateAt, (!!))
-import Data.Foldable (minimumBy)
+import Data.Array (elem, find, replicate, (!!))
+import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Int (toNumber)
+import Data.Map (Map)
+import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Symbol (class IsSymbol, reflectSymbol)
 import Data.Traversable (for_, traverse)
+import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, launchAff_)
 import Effect.Class (liftEffect)
@@ -57,13 +73,18 @@ import Effect.Class.Console as Console
 import Effect.Ref (Ref)
 import Effect.Ref as Ref
 import Effect.Unsafe (unsafePerformEffect)
-import Geode.Audio (At(..), AudioContext, Distribution(..), Instrument, Seconds(..), class Panel)
+import Foreign.Object as Object
+import Geode.Audio (At(..), AudioContext, Distribution(..), Seconds(..), class Panel)
 import Geode.Audio as GA
 import Geode.Calcite as Calcite
 import Geode.Galena as Galena
 import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
+import Reef.Voices (Action(..), Voices)
+import Reef.Voices as RV
 import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
+import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Synth as Synth
 import Type.Proxy (Proxy(..))
 
 -- | One note: MIDI number, velocity (0–127), when (ms from now) and how long.
@@ -74,189 +95,249 @@ type Note = { note :: Int, velocity :: Int, delayMs :: Number, durMs :: Number }
 distribution :: Distribution
 distribution = Distribution "/geode/"
 
--- | How many modules each firmware's rack holds: the polyphony.
-rackSize :: Int
-rackSize = 4
+-- | A firmware's panel addressed by name: the param is its name, as
+-- | `firmwares.js` lists it.
+newtype Named (f :: Symbol) = Named String
 
--- | A firmware's rack, as it stands. Each module carries the AudioContext time
--- | its last note's gate closes, so a note goes to the module idle longest.
-data Rack p
-  = Unloaded
-  | Loading
-  | Failed
-  | Ready (Array (Module p))
+instance IsSymbol f => Panel (Named f) where
+  firmwareName _ = reflectSymbol (Proxy :: Proxy f)
+  paramName (Named name) = name
 
-type Module p = { instrument :: Instrument p, heldUntil :: Number }
+-- | A loaded module, whatever its firmware: what can be done to it.
+type Module = { set :: String -> Number -> At -> Effect Unit, trigger :: At -> Effect Unit }
 
--- | Every rack, and the one AudioContext they share (48 kHz, as the firmwares'
--- | time constants require). Module-level, as the piano's context is: the
--- | browser voice is called from every page without a handle to pass.
-type Racks =
-  { context :: Ref (Maybe AudioContext)
-  , obsidian :: Ref (Rack Obsidian.Param)
-  , mica :: Ref (Rack Mica.Param)
-  , galena :: Ref (Rack Galena.Param)
-  , calcite :: Ref (Rack Calcite.Param)
+-- | How a firmware is played: which param takes the pitch, over what range,
+-- | relative to what (a Rings is played in semitones above its tonic), and
+-- | whether LEVEL is a gate. These params are the host's, not the patch's.
+type Realise =
+  { pitch :: String
+  , lo :: Int
+  , hi :: Int
+  , offset :: Int
+  , gate :: Maybe String
+  , setup :: Array (Tuple String Number)
   }
 
-racks :: Racks
-racks = unsafePerformEffect ado
-  context <- Ref.new Nothing
-  obsidian <- Ref.new Unloaded
-  mica <- Ref.new Unloaded
-  galena <- Ref.new Unloaded
-  calcite <- Ref.new Unloaded
-  in { context, obsidian, mica, galena, calcite }
-
--- | The shared context, made on first use (always from a gesture's handler or
--- | a scheduler the gesture started), and resumed if the browser suspended it.
-context :: Effect AudioContext
-context = do
-  existing <- Ref.read racks.context
-  ctx <- case existing of
-    Just c -> pure c
-    Nothing -> do
-      c <- GA.newAudioContext
-      Ref.write (Just c) racks.context
-      pure c
-  launchAff_ (void (attempt (GA.resume ctx)))
-  pure ctx
-
--- | Start loading a firmware's rack now, so the first note it is asked for
--- | already sounds.
-warm :: Firmware -> Effect Unit
-warm = case _ of
-  Obsidian -> ensure racks.obsidian setupObsidian
-  Mica -> ensure racks.mica setupMica
-  Galena -> ensure racks.galena setupGalena
-  Calcite -> ensure racks.calcite setupCalcite
-
--- | Play one note on a firmware, at `delayMs` from now, for `durMs`.
-play :: Firmware -> Note -> Effect Unit
-play f n = case f of
-  Obsidian -> strike racks.obsidian setupObsidian (plaits Obsidian.Note Obsidian.Level 24 96) n
-  Mica -> strike racks.mica setupMica (plaits Mica.Key Mica.Level 36 72) n
-  Galena -> strike racks.galena setupGalena (rings Galena.Note) n
-  Calcite -> strike racks.calcite setupCalcite (rings Calcite.VOct) n
-
--- | Close every gate now: what a transport's stop or a Hush asks. The Plaits
--- | firmwares hold their LEVEL until it closes; a Rings rings out on its own.
-silence :: Effect Unit
-silence = do
-  close racks.obsidian Obsidian.Level
-  close racks.mica Mica.Level
+realise :: Firmware -> Realise
+realise = case _ of
+  Obsidian -> plaits (GA.paramName Obsidian.Note) 24 96 (GA.paramName Obsidian.Level)
+    [ GA.paramName Obsidian.TriggerPatched, GA.paramName Obsidian.LevelPatched ]
+  Mica -> plaits (GA.paramName Mica.Key) 36 72 (GA.paramName Mica.Level)
+    [ GA.paramName Mica.TriggerPatched, GA.paramName Mica.LevelPatched ]
+  Galena -> rings (GA.paramName Galena.Note) (GA.paramName Galena.StrumPatched) (GA.paramName Galena.Tonic)
+  Calcite -> rings (GA.paramName Calcite.VOct) (GA.paramName Calcite.StrumPatched) (GA.paramName Calcite.Tonic)
   where
-  close :: forall p. Panel p => Ref (Rack p) -> p -> Effect Unit
-  close ref level = Ref.read ref >>= case _ of
-    Ready modules -> do
-      for_ modules \m -> GA.set m.instrument level 0.0 Now
-      Ref.write (Ready (map (_ { heldUntil = 0.0 }) modules)) ref
-    _ -> pure unit
-
--- | Load a rack once: Unloaded → Loading → Ready (or Failed, said once).
-ensure :: forall p. Panel p => Ref (Rack p) -> (Instrument p -> Aff Unit) -> Effect Unit
-ensure ref setup = Ref.read ref >>= case _ of
-  Unloaded -> do
-    Ref.write Loading ref
-    ctx <- context
-    launchAff_ do
-      result <- attempt do
-        modules <- traverse (\_ -> GA.load distribution ctx (Proxy :: Proxy p)) (replicate rackSize unit)
-        for_ modules \m -> setup m *> GA.toSpeakers ctx m
-        pure modules
-      liftEffect case result of
-        Right modules -> Ref.write (Ready (map { instrument: _, heldUntil: 0.0 } modules)) ref
-        Left err -> do
-          Ref.write Failed ref
-          Console.warn ("Geode: could not load a firmware from /geode/ (AudioWorklet needs https or localhost): " <> show err)
-  _ -> pure unit
-
--- | When a struck note starts and its gate closes, in AudioContext seconds,
--- | and when the module's previous note's gate closes if that is later than
--- | this note's start (the module was taken while still held).
-type Timing = { at :: Number, end :: Number, stolenUntil :: Maybe Number }
-
--- | Strike the module idle longest (its last gate closed earliest), so a
--- | chord's notes land on different modules and a held note is taken only
--- | when every module is held. A rack still loading drops the note.
-strike
-  :: forall p
-   . Panel p
-  => Ref (Rack p)
-  -> (Instrument p -> Aff Unit)
-  -> (Instrument p -> Note -> Timing -> Effect Unit)
-  -> Note
-  -> Effect Unit
-strike ref setup sound n = Ref.read ref >>= case _ of
-  Ready modules -> for_ (idlest modules) \i -> for_ (modules !! i) \m -> do
-    ctx <- context
-    Seconds now <- GA.currentTime ctx
-    let
-      at = now + 0.01 + max 0.0 n.delayMs / 1000.0
-      end = at + max 0.02 (n.durMs / 1000.0)
-      stolenUntil = if m.heldUntil > at then Just m.heldUntil else Nothing
-    Ref.write (Ready (fromMaybe modules (updateAt i m { heldUntil = end } modules))) ref
-    sound m.instrument n { at, end, stolenUntil }
-  Loading -> pure unit
-  Failed -> pure unit
-  Unloaded -> ensure ref setup
-  where
-  idlest modules = map _.i (minimumBy (comparing _.held) (mapWithIndex (\i m -> { i, held: m.heldUntil }) modules))
-
--- | A Plaits firmware: the pitch on NOTE, then a GATE on LEVEL, as a cable in
--- | LEVEL would carry one: open at the velocity with the trigger, closed at the
--- | note's end. With LEVEL patched a Plaits holds its gate open for as long as
--- | LEVEL stays up, so a note that never closed rang on for ever (Mica held
--- | every chord left when a route was turned off, AC 2026-12-11).
--- |
--- | A taken module's previous note still has its close queued, later than this
--- | note's start; the gate is opened again just after it, so the old note's
--- | close does not cut this one.
-plaits :: forall p. Panel p => p -> p -> Int -> Int -> Instrument p -> Note -> Timing -> Effect Unit
-plaits noteParam levelParam lo hi m n t = do
-  GA.set m noteParam (toNumber (clamp lo hi n.note)) (at t.at)
-  GA.set m levelParam (velocity n) (at t.at)
-  GA.trigger m (at t.at)
-  for_ t.stolenUntil \old -> when (old < t.end) (GA.set m levelParam (velocity n) (at old))
-  GA.set m levelParam 0.0 (at t.end)
-  where
-  at x = At (Seconds x)
-
--- | A Rings firmware: the pitch is V/oct above a fixed tonic (±24 semitones),
--- | then the strum. Rings allocates its own voices, so tails overlap within a
--- | module as well as across the rack.
--- | (No gate: a Rings has no LEVEL, and rings out by its own damping.)
-rings :: forall p. Panel p => p -> Instrument p -> Note -> Timing -> Effect Unit
-rings noteParam m n t = do
-  GA.set m noteParam (toNumber (clamp (-24) 24 (n.note - ringsTonic))) (At (Seconds t.at))
-  GA.trigger m (At (Seconds t.at))
+  plaits pitch lo hi level patched =
+    { pitch, lo, hi, offset: 0, gate: Just level, setup: map (\p -> Tuple p 1.0) patched }
+  rings pitch strum tonic =
+    { pitch, lo: -24, hi: 24, offset: ringsTonic, gate: Nothing
+    , setup: [ Tuple strum 1.0, Tuple tonic (toNumber ringsTonic) ] }
 
 ringsTonic :: Int
 ringsTonic = 60
 
-velocity :: Note -> Number
-velocity n = toNumber (clamp 0 127 n.velocity) / 127.0
+-- | The params this module plays a firmware with, which a patch must not set:
+-- | the rack leaves them out.
+hostOwned :: Firmware -> Array String
+hostOwned f =
+  let r = realise f
+  in [ r.pitch ] <> Array.fromFoldable r.gate <> map (\(Tuple p _) -> p) r.setup
 
--- | Each module as loaded: what a cable in TRIG (and LEVEL) would tell it.
-setupObsidian :: Instrument Obsidian.Param -> Aff Unit
-setupObsidian m = do
-  GA.set m Obsidian.TriggerPatched 1.0 Now
-  GA.set m Obsidian.LevelPatched 1.0 Now
-  -- the yellow bank's everyday voices; slot 3 is Tine
-  GA.set m Obsidian.Bank (Obsidian.bank Obsidian.YellowVoices) Now
-  GA.set m Obsidian.Slot 2.0 Now
+-- | A synth's modules, as they stand.
+data Rack
+  = Loading
+  | Failed
+  | Ready (Array Module)
 
-setupMica :: Instrument Mica.Param -> Aff Unit
-setupMica m = do
-  GA.set m Mica.TriggerPatched 1.0 Now
-  GA.set m Mica.LevelPatched 1.0 Now
+-- | A synth as it sounds: its rack, reef's allocator state, and when each
+-- | module's last gate closes (in AudioContext seconds).
+type Live =
+  { synth :: Synth
+  , rack :: Rack
+  , voices :: Voices
+  , heldUntil :: Array Number
+  }
 
-setupGalena :: Instrument Galena.Param -> Aff Unit
-setupGalena m = do
-  GA.set m Galena.StrumPatched 1.0 Now
-  GA.set m Galena.Tonic (toNumber ringsTonic) Now
+type State =
+  { context :: Ref (Maybe AudioContext)
+  , synths :: Ref (Maybe (Array Synth))
+  , live :: Ref (Map String Live)
+  }
 
-setupCalcite :: Instrument Calcite.Param -> Aff Unit
-setupCalcite m = do
-  GA.set m Calcite.StrumPatched 1.0 Now
-  GA.set m Calcite.Tonic (toNumber ringsTonic) Now
+state :: State
+state = unsafePerformEffect ado
+  context <- Ref.new Nothing
+  synths <- Ref.new Nothing
+  live <- Ref.new Map.empty
+  in { context, synths, live }
+
+-- | The shared context (48 kHz, as the firmwares' time constants require),
+-- | made on first use and resumed if the browser suspended it.
+context :: Effect AudioContext
+context = do
+  existing <- Ref.read state.context
+  ctx <- case existing of
+    Just c -> pure c
+    Nothing -> do
+      c <- GA.newAudioContext
+      Ref.write (Just c) state.context
+      pure c
+  launchAff_ (void (attempt (GA.resume ctx)))
+  pure ctx
+
+-- | The synths as stored, read once and then kept; another tab's change
+-- | arrives through `Synth.onChange`.
+synths :: Effect (Array Synth)
+synths = Ref.read state.synths >>= case _ of
+  Just xs -> pure xs
+  Nothing -> do
+    xs <- Synth.load
+    Ref.write (Just xs) state.synths
+    Synth.onChange refresh
+    pure xs
+
+-- | Read the store again and bring every sounding synth into line: a patch
+-- | change is applied now, a smaller pool keeps its first modules, and a new
+-- | firmware or a larger pool loads afresh. Call after saving the synths.
+refresh :: Effect Unit
+refresh = do
+  xs <- Synth.load
+  Ref.write (Just xs) state.synths
+  live <- Ref.read state.live
+  for_ (Map.toUnfoldable live :: Array (Tuple String Live)) \(Tuple name l) ->
+    case Synth.find name xs of
+      Nothing -> retire name l
+      Just s
+        | s.firmware /= l.synth.firmware -> retire name l
+        -- a param taken out of the patch goes back to the firmware's own
+        -- value, which only a fresh load knows
+        | Array.any (\k -> not (Object.member k s.patch)) (Object.keys l.synth.patch) -> retire name l
+        | otherwise -> case l.rack of
+            Ready modules
+              | Array.length modules < s.voices -> retire name l
+              | otherwise -> do
+                  for_ modules (applyPatch s)
+                  Ref.modify_ (Map.insert name (fresh s l.rack)) state.live
+            _ -> retire name l
+
+-- | Take a synth out of play: its gates closed and its rack forgotten, to be
+-- | loaded again by the next note.
+-- |
+-- | The modules are not released, because geode-audio has no way to (asked of
+-- | the Mini): they stay connected, silent. A firmware or pool change is rare
+-- | enough for that to wait.
+retire :: String -> Live -> Effect Unit
+retire name l = do
+  close l
+  Ref.modify_ (Map.delete name) state.live
+
+fresh :: Synth -> Rack -> Live
+fresh s rack =
+  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), heldUntil: replicate s.voices 0.0 }
+
+applyPatch :: Synth -> Module -> Effect Unit
+applyPatch s m = for_ (Object.toUnfoldable s.patch :: Array (Tuple String Number)) \(Tuple p v) ->
+  unless (p `elem` hostOwned s.firmware) (m.set p v Now)
+
+-- | Start loading a synth now, so the first note it is asked for already
+-- | sounds.
+warm :: String -> Effect Unit
+warm name = do
+  xs <- synths
+  for_ (Synth.find name xs) ensure
+
+-- | Load a synth's rack once. A note asked of it meanwhile is dropped.
+ensure :: Synth -> Effect Unit
+ensure s = Ref.read state.live >>= \live -> case Map.lookup s.name live of
+  Just _ -> pure unit
+  Nothing -> do
+    Ref.modify_ (Map.insert s.name (fresh s Loading)) state.live
+    ctx <- context
+    launchAff_ do
+      result <- attempt (traverse (\_ -> load ctx s) (replicate s.voices unit))
+      liftEffect $ Ref.modify_ (Map.update (\l -> if l.synth.firmware == s.firmware then Just (l { rack = rackOf result }) else Just l) s.name) state.live
+      case result of
+        Left err -> Console.warn ("Geode: could not load " <> s.name <> " from /geode/ (AudioWorklet needs https or localhost): " <> show err)
+        Right _ -> pure unit
+  where
+  rackOf = case _ of
+    Right modules -> Ready modules
+    Left _ -> Failed
+
+-- | One module of a synth's firmware, set up and patched, on the speakers.
+load :: AudioContext -> Synth -> Aff Module
+load ctx s = case s.firmware of
+  Obsidian -> named (Proxy :: Proxy (Named "obsidian"))
+  Mica -> named (Proxy :: Proxy (Named "mica"))
+  Galena -> named (Proxy :: Proxy (Named "galena"))
+  Calcite -> named (Proxy :: Proxy (Named "calcite"))
+  where
+  named :: forall f. IsSymbol f => Proxy (Named f) -> Aff Module
+  named p = do
+    i <- GA.load distribution ctx p
+    let m = { set: \name v at -> GA.set i (Named name :: Named f) v at, trigger: GA.trigger i }
+    liftEffect do
+      for_ (realise s.firmware).setup \(Tuple param v) -> m.set param v Now
+      applyPatch s m
+    GA.toSpeakers ctx i
+    pure m
+
+-- | Play one note on a synth, at `delayMs` from now, for `durMs`. An unknown
+-- | synth (a route to one since deleted) plays nothing.
+play :: String -> Note -> Effect Unit
+play name n = do
+  xs <- synths
+  for_ (Synth.find name xs) \s -> Ref.read state.live >>= \live -> case Map.lookup name live of
+    Nothing -> ensure s
+    Just l -> case l.rack of
+      Ready modules -> strike modules l n
+      _ -> pure unit
+
+-- | Ask reef which voice takes the note, then strike that module.
+-- |
+-- | Reef's clock is this context's, in ms. A taken module's previous note
+-- | still has its gate's close queued, later than this note's start; the gate
+-- | is opened again just after it, so the old close does not cut this note.
+strike :: Array Module -> Live -> Note -> Effect Unit
+strike modules l n = do
+  ctx <- context
+  Seconds now <- GA.currentTime ctx
+  let
+    at = now + 0.01 + max 0.0 n.delayMs / 1000.0
+    durMs = max 20.0 n.durMs
+    end = at + durMs / 1000.0
+    expired = (RV.expireAt (at * 1000.0) l.voices).voices
+    chosen = RV.noteOn (at * 1000.0) n.note durMs expired
+    voice = find (const true) (Array.mapMaybe (voiceOf <<< _.action) chosen.emits)
+  Ref.modify_ (Map.update (\cur -> Just cur { voices = chosen.voices }) l.synth.name) state.live
+  for_ voice \i -> for_ (modules !! i) \m -> do
+    let
+      r = realise l.synth.firmware
+      held = fromMaybe 0.0 (l.heldUntil !! i)
+      level = toNumber (clamp 0 127 n.velocity) / 127.0
+      when' t = At (Seconds t)
+    m.set r.pitch (toNumber (clamp r.lo r.hi (n.note - r.offset))) (when' at)
+    for_ r.gate \g -> m.set g level (when' at)
+    m.trigger (when' at)
+    for_ r.gate \g -> do
+      when (held > at && held < end) (m.set g level (when' held))
+      m.set g 0.0 (when' end)
+    Ref.modify_ (Map.update (\cur -> Just cur { heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
+  where
+  voiceOf = case _ of
+    Gate i true -> Just i
+    Trigger i _ -> Just i
+    _ -> Nothing
+
+-- | Close every gate now: what a transport's stop or a Hush asks. A Plaits
+-- | holds its LEVEL until it closes; a Rings rings out on its own.
+silence :: Effect Unit
+silence = do
+  live <- Ref.read state.live
+  for_ live close
+  Ref.write (map (\l -> l { voices = (RV.allOff 0.0 l.voices).voices, heldUntil = map (const 0.0) l.heldUntil }) live) state.live
+
+close :: Live -> Effect Unit
+close l = case l.rack, (realise l.synth.firmware).gate of
+  Ready modules, Just g -> for_ modules \m -> m.set g 0.0 Now
+  _, _ -> pure unit

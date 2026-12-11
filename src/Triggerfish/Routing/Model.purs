@@ -83,7 +83,6 @@ module Triggerfish.Routing.Model
 
 import Prelude
 
-import Triggerfish.Geode.Firmware (Firmware, firmwareLabel, firmwareModule)
 
 import Control.Alt ((<|>))
 import Data.Array (any, filter, find, findIndex, foldl, head, length, mapMaybe, mapWithIndex, snoc, updateAt, (!!))
@@ -261,10 +260,11 @@ data Destination
   -- | A GEODE FIRMWARE in this browser: a Mutable Instruments alt firmware,
   -- | compiled to WASM and run in an AudioWorklet (`Triggerfish.Geode`). Played
   -- | by the page itself, so it needs no port and no rig, and in Atlantis mode
-  -- | the page still plays it while the BEAM plays everything else. A firmware
-  -- | is struck, not held: each note triggers a module of the firmware's rack,
-  -- | and its own decay decides how long it rings.
-  | DGeode { firmware :: Firmware }
+  -- | the page still plays it while the BEAM plays everything else. It names a
+  -- | SYNTH (`Triggerfish.Geode.Synth`), not a firmware, so two synths can run
+  -- | one firmware with different patches; the default synths are named for
+  -- | their firmwares, so a leg saved as `geode:obsidian` means what it did.
+  | DGeode { synth :: String }
 
 derive instance eqDestination :: Eq Destination
 
@@ -325,7 +325,7 @@ destLabel = case _ of
       <> (if d.reverse then " reversed" else "")
       <> (if d.chop > 1 then " chop " <> show d.chop else "")
       <> " gain " <> show d.gain <> "% (Rig mode)"
-  DGeode d -> firmwareLabel d.firmware <> " (Geode " <> firmwareModule d.firmware <> ", in this browser)"
+  DGeode d -> d.synth <> " (Geode synth, in this browser)"
   DRamplePoly d ->
     d.port <> " ch " <> show d.channel <> " · Rample, 4 voices allocated"
       <> " (notes " <> joinWith "/" (map show d.triggers)

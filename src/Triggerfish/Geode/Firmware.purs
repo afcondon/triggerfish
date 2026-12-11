@@ -54,7 +54,7 @@ firmwareModule = case _ of
 
 firmwareSummary :: Firmware -> String
 firmwareSummary = case _ of
-  Obsidian -> "Obsidian (Plaits): 4-operator FM, the yellow bank's Tine"
+  Obsidian -> "Obsidian (Plaits): 4-operator FM, in four banks of eight"
   Mica -> "Mica (Plaits): a McMullen chord on every note"
   Galena -> "Galena (Rings): wide chords, overlapping tails"
   Calcite -> "Calcite (Rings): resonators in just intonation"

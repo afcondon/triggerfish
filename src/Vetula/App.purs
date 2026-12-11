@@ -2156,7 +2156,7 @@ handleActionCore = case _ of
 
   CycleVoice -> do
     s <- H.get
-    let nxt = Voice.nextVoice s.browserVoice
+    nxt <- liftEffect (Voice.nextVoice s.browserVoice)
     liftEffect (Voice.choose nxt)
     H.modify_ _ { browserVoice = nxt }
 
@@ -4611,7 +4611,7 @@ soundControls st =
     <> (if st.auditionSel == AuditionBrowser then
           [ barGroup ink
               [ barBtn ink (st.browserVoice /= Voice.Piano) (Voice.voiceLabel st.browserVoice)
-                  ("the browser's voice: " <> Voice.voiceTitle st.browserVoice <> " \x00b7 click: piano \x2192 obsidian \x2192 mica \x2192 galena \x2192 calcite") CycleVoice ] ]
+                  ("the browser's voice: " <> Voice.voiceTitle st.browserVoice <> " \x00b7 click for the next: the piano, then each Geode synth") CycleVoice ] ]
         else [])
   where
   -- on the score, its engraving ink (CR-15)

@@ -28,7 +28,12 @@ module Triggerfish.Routing.Matrix
 
 import Prelude
 
-import Triggerfish.Geode.Firmware (allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule)
+import Triggerfish.Geode.Firmware (firmwareLabel, firmwareModule)
+import Triggerfish.Geode.Panels (Panels)
+import Triggerfish.Geode.Rack (SynthEdit)
+import Triggerfish.Geode.Rack as Rack
+import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Synth as Synth
 
 import Data.Array (concatMap, filter, find, length, mapMaybe, mapWithIndex, nub, null, snoc)
 import Data.Array as Array
@@ -83,6 +88,11 @@ type Env i =
   , onGrid :: Grid -> i
   -- the browser's own voice, as Vetula.Voice names it, and the next one
   , browserVoice :: { label :: String, title :: String }
+  -- this browser's Geode synths, a column each, and a sheet each: the
+  -- firmwares' params (from /geode/firmwares.js), and what changes a synth
+  , synths :: Array Synth
+  , geodePanels :: Panels
+  , onSynth :: SynthEdit -> i
   , onCycleVoice :: i
   , onFold :: Boolean -> i
   , onClose :: i
@@ -137,7 +147,7 @@ columnOf hosted ports = case _ of
   RM.DRamplePoly d -> "rample:" <> portOf ports d.port
   RM.DPoly d -> "poly:" <> RM.instrumentLabel d.inst
   RM.DSample _ -> "sample"
-  RM.DGeode d -> "geode:" <> firmwareKey d.firmware
+  RM.DGeode d -> "geode:" <> d.synth
 
 -- | The column a destination is drawn in, in this grid. The notes' grid
 -- | gathers every Continuo leg into one column that says only that the voice
@@ -154,6 +164,10 @@ continuoAll = "continuo-all"
 -- | The browser voice's column: the fallback, not a route (`voiceCell`).
 voiceKey :: String
 voiceKey = "browser-voice"
+
+-- | The column that adds a Geode synth: a sheet, not a destination.
+newSynthKey :: String
+newSynthKey = "geode-new"
 
 -- | The column of Continuo legs on a channel no instrument listens on.
 continuoUnheard :: String
@@ -218,9 +232,10 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
     Drums ->
       [ one "fh2gate" "Modular" "FH-2 gates" "QuadDrum" "cv" (Just "fh2gate") ] <> rampleCols
         <> [ one "sample" "Samplers" "Sample voices" "SuperDirt" "sample" (Just "sample") ]
-  -- the Geode firmwares, played by the page itself (Triggerfish.Geode)
-  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> (allFirmwares <#> \f ->
-    one ("geode:" <> firmwareKey f) "Browser" (firmwareLabel f) ("Geode · " <> firmwareModule f) "geode" (Just ("geode-" <> firmwareKey f)))
+  -- the Geode synths, played by the page itself (Triggerfish.Geode)
+  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> (env.synths <#> \s ->
+    one ("geode:" <> s.name) "Browser" s.name (firmwareLabel s.firmware <> " · " <> firmwareModule s.firmware) "geode" (Just ("geode-" <> s.name)))
+    <> [ one newSynthKey "Browser" "+ synth" "Geode" "geode" Nothing ]
   known = map _.key fixed
   used = filter here (nub (concatMap (\src -> map (keyIn grid env <<< _.dest) (RM.legsFor env.table src)) (sources grid env.table <> (if grid == Drums then [] else map RM.cardSource env.cards))))
   -- Continuo's grid draws Continuo's columns and no others
@@ -230,7 +245,9 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
     Just { head: "midi", tail: [ p ] } -> Just (midi p)
     Just { head: "rample", tail: [ p ] } -> Just { key: k, group: "Samplers", name: p, sub: (if contains (Pattern "Rample") p then "" else "Rample"), fam: "rample", missing: not (p `Array.elem` env.ports), addKind: Just "rample-1", port: Just p, start: Nothing }
     Just { head: "poly", tail: [ i ] } -> Just (one k "Modular" i "poly" "cv" Nothing)
-    Just { head: "geode", tail: [ f ] } -> Just (one k "Browser" (maybe f firmwareLabel (firmwareFromKey f)) "Geode" "geode" Nothing)
+    -- a leg to a synth this browser no longer has: shown, so it can be
+    -- seen and stopped
+    Just { head: "geode", tail: [ n ] } -> Just ((one k "Browser" n "no such synth" "geode" Nothing) { missing = true })
     Just { head: "es9gate" } -> Just (one k "Modular" "ES-9 gates" "" "cv" Nothing)
     Just { head: "fh2env" } -> Just (one k "Modular" "FH-2 envelopes" "" "cv" Nothing)
     -- legs on a channel no instrument listens on: shown, so they can be
@@ -369,6 +386,7 @@ view grid env =
     _ -> [ HH.text (Str.joinWith " · " (map whose group)) ]
   cell group c
     | c.key == voiceKey = voiceCell group
+    | c.key == newSynthKey = HH.td [ cls "cell" ] []
     | otherwise = routeCell group c
   -- The browser voice's column: not a route but the fallback, shown so it can
   -- be seen and stopped. A ghost where a head will fall back (its ✕ keeps the
@@ -456,6 +474,9 @@ view grid env =
   details = case grid, env.sheet of
     -- Continuo's grid always shows its mixer: every instrument, side by side
     Hosted, _ -> HH.div [ cls "matrix-sheet" ] [ mixer ]
+    _, Just key
+      | key == newSynthKey -> Rack.newSheet { onEdit: env.onSynth, onClose: env.onSheet Nothing } env.synths
+      | Just s <- synthOf key -> Rack.sheet { onEdit: env.onSynth, onClose: env.onSheet Nothing } env.geodePanels s
     _, Just key -> sheet key
     _, Nothing -> pickDetails
   pickDetails = case env.pick of
@@ -620,7 +641,8 @@ view grid env =
   num r field v = HH.td_ [ numIn r field v ]
   numIn r field v =
     HH.input [ cls "num", HP.value (show v), HE.onValueChange \t -> env.onEdits [ SetField r.src r.i field t ] ]
-  hasSheet key = key == "sample" || Str.take 7 key == "rample:" || (grid == Drums && isMidiKey key)
+  synthOf key = Str.stripPrefix (Pattern "geode:") key >>= \n -> Synth.find n env.synths
+  hasSheet key = key == newSynthKey || maybe false (const true) (synthOf key) || key == "sample" || Str.take 7 key == "rample:" || (grid == Drums && isMidiKey key)
   isMidi = case _ of
     RM.DMidi _ -> true
     _ -> false

@@ -43,7 +43,8 @@ import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe, isJust)
 import Data.Traversable (traverse)
 import Data.Number as Number
-import Effect.Aff (Aff, Milliseconds(..), delay)
+import Effect.Aff (Aff, Milliseconds(..), attempt, delay)
+import Foreign.Object as Object
 import Effect.Aff.Class (class MonadAff, liftAff)
 import Effect.Class (liftEffect)
 import Effect.Timer (setInterval)
@@ -82,6 +83,12 @@ import Vetula.StageCards as StageCards
 import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.VetulaSync as VetulaSync
 import Vetula.Voice as Voice
+import Triggerfish.Geode as Geode
+import Triggerfish.Geode.Panels (Panels)
+import Triggerfish.Geode.Panels as GeodePanels
+import Triggerfish.Geode.Rack as Rack
+import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Routing.Store as RStore
 import Triggerfish.SampleSets (SampleSet)
 import Triggerfish.SampleSets as SampleSets
@@ -172,6 +179,10 @@ type State =
   , foldDrums :: Boolean
   -- the browser's own voice (Vetula.Voice), shown and changed in the matrix
   , browserVoice :: Voice.BrowserVoice
+  -- this browser's Geode synths (Triggerfish.Geode.Synth), and every
+  -- firmware's params as geode-web lists them, for the synths' sheets
+  , synths :: Array Synth
+  , geodePanels :: Panels
   -- the Vetula routing last written to the stage (`vetula/routing`)
   , vetulaSent :: Maybe String
   -- the chart's switches: Diaphus drawn on the rig's MIDI path, and every
@@ -235,6 +246,7 @@ data Action
   | OpenSheet (Maybe String)
   | FoldDrums Boolean
   | CycleVoice
+  | EditSynth Rack.SynthEdit
   | SetTempo String
   | BumpTempo Tempo.Bump
   | TempoStored
@@ -269,7 +281,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -596,10 +608,30 @@ handleAction = case _ of
   OpenMatrix g focus -> do
     -- the voice may have been changed in Vetula since: read it as it opens
     voice <- liftEffect Voice.chosen
-    H.modify_ _ { matrix = Just g, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice }
+    synths <- liftEffect Synth.load
+    H.modify_ _ { matrix = Just g, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
+    -- the firmwares' params, once: geode-web's table, from /geode/
+    st <- H.get
+    when (Object.isEmpty st.geodePanels) do
+      panels <- liftAff (attempt GeodePanels.load)
+      for_ panels \ps -> H.modify_ _ { geodePanels = ps }
+
+  EditSynth e -> do
+    st <- H.get
+    let synths = Rack.applyEdit e st.synths
+    liftEffect do
+      Synth.save synths
+      Geode.refresh
+    voice <- liftEffect Voice.chosen
+    H.modify_ _ { synths = synths, browserVoice = voice }
+    case e of
+      -- a new synth opens on its own sheet
+      Rack.AddSynth f -> H.modify_ _ { sheet = Just ("geode:" <> Rack.newName f st.synths) }
+      Rack.RemoveSynth _ -> H.modify_ _ { sheet = Nothing }
+      _ -> pure unit
   CycleVoice -> do
     st <- H.get
-    let next = Voice.nextVoice st.browserVoice
+    next <- liftEffect (Voice.nextVoice st.browserVoice)
     liftEffect (Voice.choose next)
     H.modify_ _ { browserVoice = next }
 
@@ -701,7 +733,8 @@ render st =
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums
           , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
           , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
-          , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice }
+          , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
+          , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
     ]
 
 -- | The signal-flow chart: what the open pages drive, by the path the mode

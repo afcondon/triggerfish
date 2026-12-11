@@ -70,7 +70,6 @@ module Triggerfish.Flow
 
 import Prelude
 
-import Triggerfish.Geode.Firmware (firmwareKey, firmwareLabel)
 
 import Data.Array (all, catMaybes, concatMap, elem, filter, findIndex, foldl, length, mapMaybe, nub, nubByEq, null, sort, sortWith, uncons, (!!))
 import Data.Array as Array
@@ -251,7 +250,7 @@ wireOf = case _ of
   DRamplePoly d -> "rample:" <> d.port <> ":" <> show d.channel
   DPoly d -> "poly:" <> instrumentLabel d.inst
   DSample _ -> "dirt"
-  DGeode d -> "geode:" <> firmwareKey d.firmware
+  DGeode d -> "geode:" <> d.synth
 
 -- | The wire as a reader names it, beside its port or interface.
 detailOf :: Destination -> String
@@ -267,7 +266,7 @@ detailOf = case _ of
   DRamplePoly d -> "ch " <> show d.channel
   DPoly d -> instrumentLabel d.inst
   DSample d -> if d.set == "" then "samples" else d.set
-  DGeode d -> firmwareLabel d.firmware
+  DGeode d -> d.synth
 
 -- | A drum lane as its name and note (`BD 36`); nothing for other sources.
 notesOf :: Source -> Array String

@@ -1,0 +1,157 @@
+-- | **A synth's sheet**: what the dashboard's matrix opens on a Geode synth's
+-- | column. Its firmware, its pool of voices and how notes are given to them,
+-- | and its patch, every param by name.
+-- |
+-- | A param the patch does not set is drawn as the firmware's own default; its
+-- | value is not shown, because `firmwares.js` does not carry defaults yet
+-- | (asked of the Mini). Setting one writes it into the patch; `×` takes it out
+-- | again, and the synth reloads to the firmware's value.
+module Triggerfish.Geode.Rack
+  ( SynthEdit(..)
+  , applyEdit
+  , newName
+  , sheet
+  , newSheet
+  ) where
+
+import Prelude
+
+import Data.Array (filter, find, length, mapWithIndex, null, partition, range)
+import Data.Array as Array
+import Data.Int (floor, round)
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Number as Number
+import Data.Number.Format (fixed, toStringWith)
+import Foreign.Object as Object
+import Halogen.HTML as HH
+import Halogen.HTML.Events as HE
+import Halogen.HTML.Properties as HP
+import Triggerfish.Geode as Geode
+import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
+import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
+import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Synth as Synth
+
+data SynthEdit
+  = AddSynth Firmware
+  | RemoveSynth String
+  | SetVoices String Int
+  | CycleAssign String
+  | CycleOverflow String
+  | SetParam String String Number
+  | ClearParam String String
+
+applyEdit :: SynthEdit -> Array Synth -> Array Synth
+applyEdit e xs = case e of
+  AddSynth f -> Array.snoc xs (Synth.newSynth (newName f xs) f)
+  RemoveSynth n -> filter (\s -> s.name /= n) xs
+  SetVoices n v -> on n _ { voices = clamp Synth.minVoices Synth.maxVoices v }
+  CycleAssign n -> on n \s -> s { assign = Synth.nextAssign s.assign }
+  CycleOverflow n -> on n \s -> s { overflow = Synth.nextOverflow s.overflow }
+  SetParam n p v -> on n \s -> s { patch = Object.insert p v s.patch }
+  ClearParam n p -> on n \s -> s { patch = Object.delete p s.patch }
+  where
+  on n f = map (\s -> if s.name == n then f s else s) xs
+
+-- | A name for a new synth on a firmware: the firmware's own, then `-2`,
+-- | `-3`. Names are what routes store (`geode:<name>`), so they never hold a
+-- | colon and are never reused while a synth has them.
+newName :: Firmware -> Array Synth -> String
+newName f xs = fromMaybe base (find free ([ base ] <> map (\i -> base <> "-" <> show i) (range 2 99)))
+  where
+  base = firmwareKey f
+  free n = isNothing (Synth.find n xs)
+
+type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: i }
+
+-- | The sheet for one synth.
+sheet :: forall w i. Callbacks i -> Panels -> Synth -> HH.HTML w i
+sheet cb panels s =
+  let
+    owned = Geode.hostOwned s.firmware
+    params = filter (\p -> not (p.name `Array.elem` owned)) (paramsOf s.firmware panels)
+    split = partition _.panel params
+  in
+    HH.div [ cls "matrix-sheet geode-sheet" ]
+      [ HH.div [ cls "who" ]
+          [ HH.text (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
+          , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
+          ]
+      , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware) ]
+      , HH.div [ cls "geode-pool" ]
+          [ HH.span [ cls "field" ] [ HH.text "voices" ]
+          , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices - 1)), HP.disabled (s.voices <= Synth.minVoices) ] [ HH.text "−" ]
+          , HH.span [ cls "val" ] [ HH.text (show s.voices) ]
+          , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices + 1)), HP.disabled (s.voices >= Synth.maxVoices) ] [ HH.text "+" ]
+          , HH.span [ cls "field" ] [ HH.text "a new note takes" ]
+          , HH.button [ HE.onClick \_ -> cb.onEdit (CycleAssign s.name), HP.title "which free voice a note takes: click for the next" ] [ HH.text (Synth.assignLabel s.assign) ]
+          , HH.span [ cls "field" ] [ HH.text "when all are busy" ]
+          , HH.button [ HE.onClick \_ -> cb.onEdit (CycleOverflow s.name), HP.title "what happens when every voice is sounding: click for the next" ] [ HH.text (Synth.overflowLabel s.overflow) ]
+          , HH.button [ cls "remove", HE.onClick \_ -> cb.onEdit (RemoveSynth s.name), HP.title "remove this synth: routes to it stay, shown as missing, until you remove them" ] [ HH.text "remove synth" ]
+          ]
+      , if null params then HH.p [ cls "matrix-hint" ] [ HH.text "This firmware's params come from /geode/firmwares.js, which this page could not read." ]
+        else HH.table [ cls "geode-patch" ] (map (row cb s) split.yes)
+      , if null split.no then HH.text ""
+        else HH.details [ cls "geode-beyond" ]
+          [ HH.summary_ [ HH.text ("beyond the panel (" <> show (length split.no) <> ")") ]
+          , HH.table [ cls "geode-patch" ] (map (row cb s) split.no)
+          ]
+      ]
+
+row :: forall w i. Callbacks i -> Synth -> ParamSpec -> HH.HTML w i
+row cb s p =
+  let
+    value = Object.lookup p.name s.patch
+    set v = cb.onEdit (SetParam s.name p.name v)
+    clear = HH.button [ cls "clear", HE.onClick \_ -> cb.onEdit (ClearParam s.name p.name), HP.title "back to the firmware's own value", HP.disabled (isNothing value) ] [ HH.text "\x00d7" ]
+  in
+    HH.tr [ cls (if isNothing value then "unset" else "set") ]
+      [ HH.th [ HP.title p.name ] [ HH.text p.label ]
+      , HH.td_ [ control p value set ]
+      , HH.td [ cls "val" ] [ HH.text (maybe "default" (readout p) value) ]
+      , HH.td_ [ clear ]
+      ]
+
+control :: forall w i. ParamSpec -> Maybe Number -> (Number -> i) -> HH.HTML w i
+control p value set = case p.kind of
+  Choice ->
+    HH.select [ HE.onValueChange \t -> maybe (set (fromMaybe 0.0 value)) set (Number.fromString t) ]
+      ( [ HH.option [ HP.value "", HP.selected (isNothing value), HP.disabled true ] [ HH.text "default" ] ]
+        <> mapWithIndex (\i o -> HH.option [ HP.value (show i), HP.selected (map round value == Just i) ] [ HH.text o ]) p.options )
+  Toggle ->
+    HH.button [ HE.onClick \_ -> set (if value == Just 1.0 then 0.0 else 1.0) ]
+      [ HH.text (case value of
+          Just 1.0 -> "on"
+          Just _ -> "off"
+          Nothing -> "default") ]
+  Knob ->
+    HH.input
+      [ HP.type_ HP.InputRange, HP.min p.min, HP.max p.max, HP.step (HP.Step p.step)
+      , HP.value (show (fromMaybe ((p.min + p.max) / 2.0) value))
+      , HE.onValueInput \t -> maybe (set (fromMaybe p.min value)) set (Number.fromString t)
+      ]
+
+readout :: ParamSpec -> Number -> String
+readout p v = case p.kind of
+  Choice -> fromMaybe (show v) (Array.index p.options (floor v))
+  Toggle -> if v >= 0.5 then "on" else "off"
+  Knob
+    | p.step >= 1.0 -> show (round v)
+    | otherwise -> toStringWith (fixed 2) v
+
+-- | Adding a synth: one per firmware.
+newSheet :: forall w i. Callbacks i -> Array Synth -> HH.HTML w i
+newSheet cb xs =
+  HH.div [ cls "matrix-sheet geode-sheet" ]
+    [ HH.div [ cls "who" ]
+        [ HH.text "A new Geode synth"
+        , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
+        ]
+    , HH.p [ cls "matrix-hint" ] [ HH.text "A firmware, a patch and a pool of voices. It gets a column here, and is a browser voice." ]
+    , HH.div [ cls "geode-new" ] (allFirmwares <#> \f ->
+        HH.button [ HE.onClick \_ -> cb.onEdit (AddSynth f), HP.title (firmwareSummary f) ]
+          [ HH.b_ [ HH.text (firmwareLabel f) ], HH.text (" \x2192 " <> newName f xs) ])
+    ]
+
+cls :: forall r i. String -> HP.IProp (class :: String | r) i
+cls = HP.class_ <<< HH.ClassName

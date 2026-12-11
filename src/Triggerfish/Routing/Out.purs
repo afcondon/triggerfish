@@ -184,7 +184,7 @@ playGeodeAt tbl src ev = do
   one now leg = case leg.dest of
     DGeode d -> do
       let note = if leg.note >= 0 then leg.note else ev.note
-      Geode.play d.firmware
+      Geode.play d.synth
         { note, velocity: ev.velocity, delayMs: ev.atMs + leg.offsetMs - now, durMs: ev.durMs }
       pure 1
     _ -> pure 0

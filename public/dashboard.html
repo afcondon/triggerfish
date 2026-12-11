@@ -171,6 +171,19 @@
     .matrix-card .off { opacity: .3; }
     .matrix-card .ghost { opacity: .45; }
     .matrix-card .silenced { font: 600 9px var(--display); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+    /* a Geode synth's sheet (Triggerfish.Geode.Rack): pool, then the patch by name */
+    .geode-pool { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 10px; }
+    .geode-pool .remove { margin-left: auto; }
+    .geode-patch { border-collapse: collapse; font-size: 12px; }
+    .geode-patch th { text-align: left; font-weight: 500; padding: 2px 12px 2px 0; }
+    .geode-patch td { padding: 2px 8px 2px 0; }
+    .geode-patch td.val { font: 400 11px var(--mono); min-width: 7em; }
+    .geode-patch tr.unset th, .geode-patch tr.unset td.val { color: var(--muted); }
+    .geode-patch .clear { border: none; background: none; color: var(--muted); cursor: pointer; }
+    .geode-patch .clear:disabled { visibility: hidden; }
+    .geode-beyond { margin-top: 8px; }
+    .geode-beyond summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+    .geode-new { display: flex; flex-wrap: wrap; gap: 8px; }
     .matrix-card .midi { background: var(--f-midi); } .matrix-card .cv { background: var(--f-cv); }
     .matrix-card .rample { background: var(--f-rample); } .matrix-card .sample { background: var(--f-sample); }
     .matrix-card .geode { background: var(--f-geode); }

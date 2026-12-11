@@ -14,7 +14,6 @@ module Triggerfish.Routing.Edit
 
 import Prelude
 
-import Triggerfish.Geode.Firmware (firmwareFromKey)
 
 import Control.Alt ((<|>))
 import Data.Array (find, head)
@@ -123,9 +122,9 @@ newDest ctx src = case _ of
   "rample-poly" -> Just (RM.DRamplePoly
     { port: firstPort, channel: 1, triggers: [ 60, 61, 62, 63 ]
     , slots: 64, pitchOfSlot0: 36 })
-  -- a Geode firmware in this browser, by name: `geode-obsidian`
-  kind | Just f <- firmwareFromKey =<< String.stripPrefix (String.Pattern "geode-") kind ->
-    Just (RM.DGeode { firmware: f })
+  -- a Geode synth in this browser, by name: `geode-obsidian`
+  kind | Just synth <- String.stripPrefix (String.Pattern "geode-") kind, synth /= "" ->
+    Just (RM.DGeode { synth })
   _ -> Nothing
   where
   firstPort = RM.defaultPort ctx.ports
