@@ -71,7 +71,7 @@ view env =
     in HH.tr ([ cls (if st.mute then "muted" else "") ])
          [ HH.th [ HP.title (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ] [ HH.text s.name ]
          , HH.td_ [ fader st.levelDb (env.onEdit <<< SetLevel s.name) ]
-         , HH.td_ [ HH.text (dbText st.levelDb) ]
+         , HH.td [ cls "db" ] [ HH.text (dbText st.levelDb) ]
          , HH.td_ [ HH.button [ cls (if st.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleMute s.name) ] [ HH.text (if st.mute then "muted" else "mute") ]
                   , HH.button [ HE.onClick \_ -> env.onEdit (SetLevel s.name 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
          , HH.td_ [ meter (peakOf s.name) ]
@@ -80,7 +80,7 @@ view env =
     HH.tr [ cls "master" ]
       [ HH.th_ [ HH.text "master" ]
       , HH.td_ [ fader env.mix.masterDb (env.onEdit <<< SetMaster) ]
-      , HH.td_ [ HH.text (dbText env.mix.masterDb) ]
+      , HH.td [ cls "db" ] [ HH.text (dbText env.mix.masterDb) ]
       , HH.td_ [ HH.button [ cls (if env.mix.limiter then "on" else ""), HE.onClick \_ -> env.onEdit ToggleLimiter
                            , HP.title "a limiter before the speakers (a fast compressor, then a soft clip): what was clipping is held down and rounded off instead" ]
                    [ HH.text (if env.mix.limiter then "limiter on" else "limiter off") ]
