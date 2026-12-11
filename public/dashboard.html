@@ -172,6 +172,14 @@
     .matrix-card .ghost { opacity: .45; }
     .matrix-card .silenced { font: 600 9px var(--display); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
     /* a Geode synth's sheet (Triggerfish.Geode.Rack): pool, then the patch by name */
+    .geode-mixer .sheet input[type=range] { width: 180px; }
+    .geode-mixer .sheet tr.muted th, .geode-mixer .sheet tr.muted td { color: #a0a0a0; }
+    .geode-mixer .sheet tr.master th { font-weight: 600; }
+    .geode-mixer .sheet button.on { background: #111; color: #fff; }
+    .geode-meter { width: 160px; height: 8px; background: #ececec; border-radius: 2px; overflow: hidden; }
+    .geode-meter .fill { height: 100%; background: #3a7d44; transition: width 80ms linear; }
+    .geode-meter .fill.hot { background: #c0392b; }
+    .geode-pages { margin-top: 10px; }
     .geode-pool { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 10px; }
     .geode-pool .remove { margin-left: auto; }
     .geode-patch { border-collapse: collapse; font-size: 12px; }

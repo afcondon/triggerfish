@@ -91,7 +91,7 @@ import Reef.Vetula.Articulate (VArticulator(..), articulate) as RA
 import Reef.Route (printKey) as Route
 import Reef.Route as HarmonyRoute
 import Vetula.Perform.Types (ArpDir(..), ChannelMode(..), Layer, PerfFx(..), PerfSel(..), PerfTerm(..), PhraseAttach, VoiceShape(..), When(..), arpOrder, defaultVelocity, mkLayer, parseVoiceShape, termConducts, termRigOnly, velocityOf)
-import Triggerfish.PatternArg (PatternArg, argSrc)
+import Triggerfish.PatternArg (argSrc)
 import Vetula.Plain (Plain)
 import Vetula.Plain as Plain
 import Triggerfish.Clips (MidiClip, NoteEvent, headCount)

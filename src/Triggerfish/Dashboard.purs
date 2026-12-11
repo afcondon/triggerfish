@@ -84,6 +84,8 @@ import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.VetulaSync as VetulaSync
 import Vetula.Voice as Voice
 import Triggerfish.Geode as Geode
+import Triggerfish.Geode.Mix as Mix
+import Triggerfish.Geode.Mixer as Mixer
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack as Rack
@@ -183,6 +185,11 @@ type State =
   -- firmware's params as geode-web lists them, for the synths' sheets
   , synths :: Array Synth
   , geodePanels :: Panels
+  -- the Geode mixer (Triggerfish.Geode.Mixer), when open: the stored mix,
+  -- and the last meter frame from each page that sounds Geode
+  , mixerOpen :: Boolean
+  , mix :: Mix.Mix
+  , meters :: Array Mixer.Heard
   -- the Vetula routing last written to the stage (`vetula/routing`)
   , vetulaSent :: Maybe String
   -- the chart's switches: Diaphus drawn on the rig's MIDI path, and every
@@ -247,6 +254,11 @@ data Action
   | FoldDrums Boolean
   | CycleVoice
   | EditSynth Rack.SynthEdit
+  | OpenMixer
+  | CloseMixer
+  | EditMix Mix.MixEdit
+  | MixStored
+  | MeterIn Mix.MeterFrame
   | SetTempo String
   | BumpTempo Tempo.Bump
   | TempoStored
@@ -281,7 +293,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -309,6 +321,8 @@ handleAction = case _ of
     t0 <- liftEffect dateNow
     H.modify_ _ { rig = Just rig, freeTempo = free, tempo = free, freeT0 = t0 * 1000.0 }
     liftEffect $ Tempo.onChange (HS.notify listener TempoStored)
+    liftEffect $ Mix.onChange (HS.notify listener MixStored)
+    void $ liftEffect $ Mix.onMeters (HS.notify listener <<< MeterIn)
     win <- liftEffect window
     void $ H.subscribe $ eventListener KET.keydown (Window.toEventTarget win) (map KeyDown <<< KE.fromEvent)
     -- the stage's text objects: the harmony routes, and Vetula's cards for
@@ -469,8 +483,10 @@ handleAction = case _ of
   FromHash h -> do
     H.modify_ _ { lens = lensOfHash h, confirmingDown = false }
     case matrixOfHash h of
-      Just g -> handleAction (OpenMatrix g Nothing)
-      Nothing -> H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing }
+      Just g -> H.modify_ _ { mixerOpen = false } *> handleAction (OpenMatrix g Nothing)
+      Nothing
+        | h == "geode" -> handleAction OpenMixer
+        | otherwise -> H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing, mixerOpen = false }
 
   Hover m -> H.modify_ _ { hot = m }
 
@@ -635,6 +651,30 @@ handleAction = case _ of
     liftEffect (Voice.choose next)
     H.modify_ _ { browserVoice = next }
 
+  OpenMixer -> do
+    mix <- liftEffect Mix.load
+    synths <- liftEffect Synth.load
+    H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = Nothing, meters = [] }
+  CloseMixer -> do
+    H.modify_ _ { mixerOpen = false }
+    liftEffect (Route.writeHash "")
+  -- saved, and every page sounding Geode follows through its storage listener
+  EditMix e -> do
+    st <- H.get
+    let mix = Mix.applyEdit e st.mix
+    liftEffect (Mix.save mix)
+    H.modify_ _ { mix = mix }
+  MixStored -> do
+    mix <- liftEffect Mix.load
+    H.modify_ _ { mix = mix }
+  -- kept only while the mixer is open: a frame a tenth of a second would
+  -- otherwise redraw the chart for nothing
+  MeterIn f -> do
+    st <- H.get
+    when st.mixerOpen do
+      at <- liftEffect dateNow
+      H.modify_ _ { now = at, meters = Array.snoc (Array.filter (\h -> h.frame.page /= f.page) st.meters) { frame: f, at } }
+
   CloseMatrix -> do
     H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing, sheet = Nothing }
     liftEffect (Route.writeHash "")
@@ -735,6 +775,8 @@ render st =
           , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
           , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
+    , if st.mixerOpen then Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, onEdit: EditMix, onClose: CloseMixer }
+      else HH.text ""
     ]
 
 -- | The signal-flow chart: what the open pages drive, by the path the mode
@@ -1106,6 +1148,8 @@ topBar st =
             ( [ tab Matrix.Notes "#notes" "Routing: Notes"
               , tab Matrix.Drums "#drums" "Routing: Drums"
               , tab Matrix.Hosted "#continuo" "Continuo"
+              , HH.a ([ cls ("tab" <> if st.mixerOpen then " on" else ""), HP.href "#geode" ] <> (if st.mixerOpen then [ HP.attr (AttrName "aria-current") "page" ] else []))
+                  [ HH.text "Geode mix" ]
               ]
                 <> [ HH.a [ cls "tab", HP.href "/about.html", HP.target "atlantis-about" ] [ HH.text "About" ] ]
             )

@@ -41,6 +41,12 @@
 -- | `warm` from the gesture that chooses the firmware, so the first played note
 -- | already sounds.
 -- |
+-- | ## The mix
+-- |
+-- | Every module sounds into its synth's bus, and the buses into this page's
+-- | master and limiter (`Triggerfish.Geode.Mix`), whose levels the Dashboard's
+-- | mixer sets and whose meters it shows.
+-- |
 -- | AudioWorklet runs only on a secure page: https, or http on localhost. On
 -- | `http://<host>:3023` from another machine the load fails, and the page
 -- | says so in the console once.
@@ -64,6 +70,7 @@ import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Symbol (class IsSymbol, reflectSymbol)
+import Data.Foldable (traverse_)
 import Data.Traversable (for_, traverse)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
@@ -83,6 +90,8 @@ import Geode.Obsidian as Obsidian
 import Reef.Voices (Action(..), Voices)
 import Reef.Voices as RV
 import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
+import Triggerfish.Geode.Mix (Master)
+import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
 import Type.Proxy (Proxy(..))
@@ -160,6 +169,7 @@ type Live =
 
 type State =
   { context :: Ref (Maybe AudioContext)
+  , master :: Ref (Maybe Master)
   , synths :: Ref (Maybe (Array Synth))
   , live :: Ref (Map String Live)
   }
@@ -167,9 +177,10 @@ type State =
 state :: State
 state = unsafePerformEffect ado
   context <- Ref.new Nothing
+  master <- Ref.new Nothing
   synths <- Ref.new Nothing
   live <- Ref.new Map.empty
-  in { context, synths, live }
+  in { context, master, synths, live }
 
 -- | The shared context (48 kHz, as the firmwares' time constants require),
 -- | made on first use and resumed if the browser suspended it.
@@ -184,6 +195,31 @@ context = do
       pure c
   launchAff_ (void (attempt (GA.resume ctx)))
   pure ctx
+
+-- | This page's master, made with the first module: set from the stored mix,
+-- | reporting its meters, and following the mix as another page changes it.
+master :: Effect Master
+master = Ref.read state.master >>= case _ of
+  Just m -> pure m
+  Nothing -> do
+    ctx <- context
+    m <- Mix.newMaster ctx
+    Ref.write (Just m) state.master
+    applyMix
+    Mix.startMeters m
+    Mix.onChange applyMix
+    pure m
+
+-- | Set the master and every sounding synth's bus from the stored mix.
+applyMix :: Effect Unit
+applyMix = Ref.read state.master >>= traverse_ \m -> do
+  mix <- Mix.load
+  Mix.setMasterGain m (Mix.masterGain mix)
+  Mix.setLimiter m mix.limiter
+  live <- Ref.read state.live
+  for_ live \l -> do
+    b <- Mix.bus m l.synth.name
+    Mix.setBusGain m b (Mix.busGain mix { name: l.synth.name, voices: l.synth.voices })
 
 -- | The synths as stored, read once and then kept; another tab's change
 -- | arrives through `Synth.onChange`.
@@ -219,6 +255,7 @@ refresh = do
                   for_ modules (applyPatch s)
                   Ref.modify_ (Map.insert name (fresh s l.rack)) state.live
             _ -> retire name l
+  applyMix
 
 -- | Take a synth out of play: its gates closed and its rack forgotten, to be
 -- | loaded again by the next note.
@@ -279,7 +316,10 @@ load ctx s = case s.firmware of
     liftEffect do
       for_ (realise s.firmware).setup \(Tuple param v) -> m.set param v Now
       applyPatch s m
-    GA.toSpeakers ctx i
+    liftEffect do
+      b <- master >>= \mm -> Mix.bus mm s.name
+      Mix.connect i b
+      applyMix
     pure m
 
 -- | Play one note on a synth, at `delayMs` from now, for `durMs`. An unknown
