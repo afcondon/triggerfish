@@ -70,6 +70,8 @@ module Triggerfish.Flow
 
 import Prelude
 
+import Triggerfish.Geode.Firmware (firmwareKey, firmwareLabel)
+
 import Data.Array (all, catMaybes, concatMap, elem, filter, findIndex, foldl, length, mapMaybe, nub, nubByEq, null, sort, sortWith, uncons, (!!))
 import Data.Array as Array
 import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
@@ -249,6 +251,7 @@ wireOf = case _ of
   DRamplePoly d -> "rample:" <> d.port <> ":" <> show d.channel
   DPoly d -> "poly:" <> instrumentLabel d.inst
   DSample _ -> "dirt"
+  DGeode d -> "geode:" <> firmwareKey d.firmware
 
 -- | The wire as a reader names it, beside its port or interface.
 detailOf :: Destination -> String
@@ -264,6 +267,7 @@ detailOf = case _ of
   DRamplePoly d -> "ch " <> show d.channel
   DPoly d -> instrumentLabel d.inst
   DSample d -> if d.set == "" then "samples" else d.set
+  DGeode d -> firmwareLabel d.firmware
 
 -- | A drum lane as its name and note (`BD 36`); nothing for other sources.
 notesOf :: Source -> Array String
@@ -330,6 +334,8 @@ pathOf relays mode m via dest = case midiEnds dest of
     -- sends OSC to SuperDirt itself; the rig is not on the way.
     DSample _ | via == Just "ghci" ->
       Just [ hop "browser" "ghci" Http, hop "ghci" "d-dirt" Osc, hop "d-dirt" "ears" Audio ]
+    -- The page plays a Geode firmware itself, in either mode: no port, no rig.
+    DGeode _ -> Just [ hop "browser" "geode" Notes, hop "geode" "ears" Audio ]
     DSample _ | atlantis ->
       Just [ ctl "browser" "engine" Socket, hop "engine" "d-dirt" Osc, hop "d-dirt" "ears" Audio ]
     DPoly _ | atlantis -> Just (toEs9 relay)
@@ -636,6 +642,7 @@ fixed =
   , n "rample" Instrument "Rample" "four sample voices"
   -- an instrument, not a way out of the rig: it makes the sound itself
   , n "d-dirt" Instrument "SuperDirt" "plays samples"
+  , n "geode" Instrument "Geode" "firmwares, in the browser"
   , n "modular" Instrument "The modular" "CV and gates"
   , n "ears" Heard "Your ears" "headphones · monitors"
   ]

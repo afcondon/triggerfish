@@ -21,7 +21,7 @@
       --ground: #f1f6f6; --plate: #ffffff; --ink: #0f2530; --muted: #54707a; --faint: #a9bcc1;
       --rule: #cddbde; --reef: #0e5a73; --live: #2e9e6a; --alarm: #b3261e; --amber: #a87708;
       /* Destination families: the routing ledger's marks and key. */
-      --f-midi: #13807b; --f-cv: #a8327a; --f-rample: #c05a12; --f-sample: #5a55b8; --f-continuo: #8a5a2b;
+      --f-midi: #13807b; --f-cv: #a8327a; --f-rample: #c05a12; --f-sample: #5a55b8; --f-continuo: #8a5a2b; --f-geode: #5f7a12;
       --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
       --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
     }
@@ -30,14 +30,14 @@
         color-scheme: dark;
         --ground: #0a1a21; --plate: #10252e; --ink: #e2eef0; --muted: #8fa9b1; --faint: #4f6d77;
         --rule: #22404b; --reef: #6cc3dc; --live: #4cc38a; --alarm: #f2837a; --amber: #e0b24a;
-        --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d;
+        --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d; --f-geode: #b5cc5a;
       }
     }
     :root[data-theme="dark"] {
       color-scheme: dark;
       --ground: #0a1a21; --plate: #10252e; --ink: #e2eef0; --muted: #8fa9b1; --faint: #4f6d77;
       --rule: #22404b; --reef: #6cc3dc; --live: #4cc38a; --alarm: #f2837a; --amber: #e0b24a;
-      --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d;
+      --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d; --f-geode: #b5cc5a;
     }
     /* The library reads --hw-*; point them at this page's tokens, which carry
        their own dark values. The :not() matches the specificity of the
@@ -172,6 +172,7 @@
     .matrix-card .ghost { opacity: .45; }
     .matrix-card .midi { background: var(--f-midi); } .matrix-card .cv { background: var(--f-cv); }
     .matrix-card .rample { background: var(--f-rample); } .matrix-card .sample { background: var(--f-sample); }
+    .matrix-card .geode { background: var(--f-geode); }
     .matrix-card .continuo { background: var(--f-continuo); }
     .matrix-hint { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; max-width: 52ch; }
     .matrix-details { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 10px; font-size: 13px; }

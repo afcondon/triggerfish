@@ -28,6 +28,8 @@ module Triggerfish.Routing.Matrix
 
 import Prelude
 
+import Triggerfish.Geode.Firmware (allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule)
+
 import Data.Array (concatMap, filter, find, length, mapMaybe, mapWithIndex, nub, null, snoc)
 import Data.Array as Array
 import Data.Foldable (maximum, minimum)
@@ -132,6 +134,7 @@ columnOf hosted ports = case _ of
   RM.DRamplePoly d -> "rample:" <> portOf ports d.port
   RM.DPoly d -> "poly:" <> RM.instrumentLabel d.inst
   RM.DSample _ -> "sample"
+  RM.DGeode d -> "geode:" <> firmwareKey d.firmware
 
 -- | The column a destination is drawn in, in this grid. The notes' grid
 -- | gathers every Continuo leg into one column that says only that the voice
@@ -181,7 +184,7 @@ sources grid tbl = case grid of
 columns :: forall i. Grid -> Env i -> Array Col
 columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group groupOrder)) (fixed <> extra)
   where
-  groupOrder = [ "MIDI ports", "Hosted", "Modular", "Samplers", "Other" ]
+  groupOrder = [ "MIDI ports", "Hosted", "Browser", "Modular", "Samplers", "Other" ]
   midi p = { key: "midi:" <> p, group: "MIDI ports", name: if p == "" then "no port chosen" else p, sub: if p `Array.elem` env.ports then "" else "not on this computer"
            , fam: "midi", missing: not (p `Array.elem` env.ports), addKind: Just "midi", port: Just p, start: Nothing }
   one key group name sub fam addKind = { key, group, name, sub, fam, missing: false, addKind, port: Nothing, start: Nothing }
@@ -204,10 +207,13 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
       , one "fh2env" "Modular" "FH-2 envelopes" "" "cv" (Just "fh2env")
       , one "es9cv" "Modular" "ES-9 CV" "calibrated" "cv" (Just "es9cv")
       , one "fh2voice" "Modular" "FH-2 voices" "by channel" "cv" (Just "fh2voice")
-      ] <> rampleCols
+      ] <> rampleCols <> geodeCols
     Drums ->
       [ one "fh2gate" "Modular" "FH-2 gates" "QuadDrum" "cv" (Just "fh2gate") ] <> rampleCols
         <> [ one "sample" "Samplers" "Sample voices" "SuperDirt" "sample" (Just "sample") ]
+  -- the Geode firmwares, played by the page itself (Triggerfish.Geode)
+  geodeCols = allFirmwares <#> \f ->
+    one ("geode:" <> firmwareKey f) "Browser" (firmwareLabel f) ("Geode · " <> firmwareModule f) "geode" (Just ("geode-" <> firmwareKey f))
   known = map _.key fixed
   used = filter here (nub (concatMap (\src -> map (keyIn grid env <<< _.dest) (RM.legsFor env.table src)) (sources grid env.table <> (if grid == Drums then [] else map RM.cardSource env.cards))))
   -- Continuo's grid draws Continuo's columns and no others
@@ -217,6 +223,7 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
     Just { head: "midi", tail: [ p ] } -> Just (midi p)
     Just { head: "rample", tail: [ p ] } -> Just { key: k, group: "Samplers", name: p, sub: (if contains (Pattern "Rample") p then "" else "Rample"), fam: "rample", missing: not (p `Array.elem` env.ports), addKind: Just "rample-1", port: Just p, start: Nothing }
     Just { head: "poly", tail: [ i ] } -> Just (one k "Modular" i "poly" "cv" Nothing)
+    Just { head: "geode", tail: [ f ] } -> Just (one k "Browser" (maybe f firmwareLabel (firmwareFromKey f)) "Geode" "geode" Nothing)
     Just { head: "es9gate" } -> Just (one k "Modular" "ES-9 gates" "" "cv" Nothing)
     Just { head: "fh2env" } -> Just (one k "Modular" "FH-2 envelopes" "" "cv" Nothing)
     -- legs on a channel no instrument listens on: shown, so they can be

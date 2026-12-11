@@ -742,7 +742,10 @@ dispatch = case _ of
         let
           solo = RO.soloRouting st.outs st.routing (map RM.SOdonusHead [ 0, 1, 2, 3 ])
           reaches fv = not (null st.outs) && maybe false (not <<< null) (solo.voices !! fv.f.headIdx)
-          toBrowser = filter (not <<< reaches) firedV
+          -- a head routed to a Geode firmware is reached: the page plays it
+          -- below, so it does not fall back to the piano as well
+          geodeHead fv = RO.hasGeode st.routing (RM.SOdonusHead fv.f.headIdx)
+          toBrowser = filter (\fv -> not (reaches fv) && not (geodeHead fv)) firedV
           toMidi = filter reaches firedV
         liftEffect $ for_ toBrowser \fv ->
           browserNote (emitAtMs + subMs fv.f) (gateMsFor fv.f) fv.v (join (st.headNote !! fv.f.headIdx)) fv.f
@@ -753,6 +756,13 @@ dispatch = case _ of
               , sounding: st.soloSounding, newlyMuted, notes: map (\fv -> { fired: fv.f, velocity: fv.v }) toMidi }
           _ <- liftEffect $ RO.sendAllAt st.outs emitAtMs played.sends
           H.modify_ _ { soloPolys = played.polys, soloSounding = played.sounding }
+      -- GEODE legs: the page's own in either mode (the rig has no wire for them
+      -- and drops them), so they sound in Solo and in Atlantis alike. Played
+      -- from the same fired notes the page co-simulates in lockstep with the rig.
+      when (st.sounding /= Silent && isNothing st.playing) $
+        liftEffect $ for_ firedV \fv ->
+          geodeNote st.routing (emitAtMs + subMs fv.f) (gateMsFor fv.f) fv.v (join (st.headNote !! fv.f.headIdx)) fv.f
+      when (st.sounding == Local && isNothing st.playing) do
         -- Melichthys: each chord of the ground, held on Continuo's strings
         -- from the step it comes into force until the next one does.
         for_ o1.line \l -> do
@@ -1913,6 +1923,21 @@ browserNote atMs gateMs vel prev f = case prev, f.glide of
     for_ (range 0 (rat - 1)) \k ->
       Voice.play { note: f.pitch, velocity: vel, delayMs: atMs - now + toNumber k * sub
                  , durMs: if rat <= 1 then gateMs else sub * 0.85 }
+
+-- | One fired note on the head's Geode legs (`Routing.Out.playGeodeAt`), with
+-- | the browser voice's reading of ties and ratchets: a tie holds (nothing
+-- | new; a firmware is struck, so there is nothing to slide), and a ratchet is
+-- | its hits.
+geodeNote :: RM.Table -> Number -> Number -> Int -> Maybe Int -> M.Fired -> Effect Unit
+geodeNote routing atMs gateMs vel prev f = case prev, f.glide of
+  Just q, true | q == f.pitch -> pure unit
+  _, _ -> do
+    let rat = if f.ratchet < 1 then 1 else f.ratchet
+        sub = gateMs / toNumber rat
+    for_ (range 0 (rat - 1)) \k ->
+      void $ RO.playGeodeAt routing (RM.SOdonusHead f.headIdx)
+        { note: f.pitch, velocity: vel, atMs: atMs + toNumber k * sub
+        , durMs: if rat <= 1 then gateMs else sub * 0.85 }
 
 -- | The MidiFighter Twister presents a MIDI port whose name contains this.
 twisterInputName :: String

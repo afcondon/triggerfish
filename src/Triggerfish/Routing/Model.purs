@@ -79,6 +79,8 @@ module Triggerfish.Routing.Model
 
 import Prelude
 
+import Triggerfish.Geode.Firmware (Firmware, firmwareLabel, firmwareModule)
+
 import Control.Alt ((<|>))
 import Data.Array (any, filter, find, findIndex, foldl, head, length, mapMaybe, mapWithIndex, snoc, updateAt, (!!))
 import Data.Int as Int
@@ -252,6 +254,13 @@ data Destination
       , gain :: Int
       , chop :: Int
       }
+  -- | A GEODE FIRMWARE in this browser: a Mutable Instruments alt firmware,
+  -- | compiled to WASM and run in an AudioWorklet (`Triggerfish.Geode`). Played
+  -- | by the page itself, so it needs no port and no rig, and in Atlantis mode
+  -- | the page still plays it while the BEAM plays everything else. A firmware
+  -- | is struck, not held: each note triggers a module of the firmware's rack,
+  -- | and its own decay decides how long it rings.
+  | DGeode { firmware :: Firmware }
 
 derive instance eqDestination :: Eq Destination
 
@@ -312,6 +321,7 @@ destLabel = case _ of
       <> (if d.reverse then " reversed" else "")
       <> (if d.chop > 1 then " chop " <> show d.chop else "")
       <> " gain " <> show d.gain <> "% (Rig mode)"
+  DGeode d -> firmwareLabel d.firmware <> " (Geode " <> firmwareModule d.firmware <> ", in this browser)"
   DRamplePoly d ->
     d.port <> " ch " <> show d.channel <> " · Rample, 4 voices allocated"
       <> " (notes " <> joinWith "/" (map show d.triggers)
@@ -574,6 +584,8 @@ setDestField field v = case _ of
     "gain" -> DSample d { gain = clamp 0 200 v }
     "chop" -> DSample d { chop = clamp 1 16 v }
     _ -> DSample d
+  -- Nothing to nudge yet: the firmware's own panel is not in the table.
+  DGeode d -> DGeode d
 
 -- ---------------------------------------------------------------------------
 -- Reachability — can this leg actually emit, right now?
@@ -619,6 +631,8 @@ reachOf ports = case _ of
   DEs9Cv _ -> if ports.rigUp then Reachable else NeedsRig
   -- Played by the rig voice, so only through the rig.
   DSample _ -> if ports.rigUp then Reachable else NeedsRig
+  -- The page plays it itself, in either mode.
+  DGeode _ -> Reachable
   -- Played by the rig, its allocator in Reef.Articulation.
   DPoly _ -> if ports.rigUp then Reachable else NeedsRig
   DContinuo _ -> portReach "continuo"
@@ -755,6 +769,9 @@ carriesLine = case _ of
   DPoly _ -> true
   -- One strike of a sample: nothing to slide along.
   DSample _ -> false
+  -- Struck, as a Plaits or Rings is through its TRIG input: each note a fresh
+  -- trigger, so a tie or a slide has nothing to act on.
+  DGeode _ -> false
 
 wireOf :: Destination -> Maybe Wire
 wireOf = case _ of
@@ -787,6 +804,8 @@ wireOf = case _ of
   DRamplePoly _ -> Nothing
   -- Not MIDI: a /dirt/play from the rig (`Reef.Routing`'s voice legs).
   DSample _ -> Nothing
+  -- Not a wire at all: the page plays it (`Routing.Out.geodeLegs`).
+  DGeode _ -> Nothing
 
 -- | es9-daemon's bus for an ES-9 panel jack (1-8).
 es9JackBus :: Int -> Int

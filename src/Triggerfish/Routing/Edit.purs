@@ -14,6 +14,8 @@ module Triggerfish.Routing.Edit
 
 import Prelude
 
+import Triggerfish.Geode.Firmware (firmwareFromKey)
+
 import Control.Alt ((<|>))
 import Data.Array (find, head)
 import Data.Int as Int
@@ -81,6 +83,7 @@ setPort port = case _ of
   d@(RM.DPoly _) -> d
   d@(RM.DContinuo _) -> d
   d@(RM.DSample _) -> d
+  d@(RM.DGeode _) -> d
 
 -- | A freshly-added destination of the given kind, with sensible starting values
 -- | for THIS source. A new FH-2 gate on a drum lane starts on that lane's own
@@ -117,6 +120,9 @@ newDest ctx src = case _ of
   "rample-poly" -> Just (RM.DRamplePoly
     { port: firstPort, channel: 1, triggers: [ 60, 61, 62, 63 ]
     , slots: 64, pitchOfSlot0: 36 })
+  -- a Geode firmware in this browser, by name: `geode-obsidian`
+  kind | Just f <- firmwareFromKey =<< String.stripPrefix (String.Pattern "geode-") kind ->
+    Just (RM.DGeode { firmware: f })
   _ -> Nothing
   where
   firstPort = RM.defaultPort ctx.ports

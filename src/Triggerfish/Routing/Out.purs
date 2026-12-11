@@ -29,6 +29,8 @@ module Triggerfish.Routing.Out
   , ResolvedLeg
   , resolveLegs
   , fanNoteAt
+  , hasGeode
+  , playGeodeAt
   , drumRouting
   , soloDrumRouting
   , Calibrations
@@ -57,6 +59,7 @@ import Reef.Calibration as Calibration
 import Reef.Rample as Rample
 import Reef.Routing as RR
 import Simple.JSON (writeJSON)
+import Triggerfish.Geode as Geode
 import Triggerfish.Routing.Model (Destination(..), InstrumentId(..), Leg, Source(..), Table, Wire, cardLegs, carriesLine, es9JackBus, isInterface, legWire, liveLegsFor, polyJacks)
 
 -- | Every MIDI output port, by name. Built once when MIDI access arrives.
@@ -110,8 +113,10 @@ fanNoteAt
   -> Source
   -> { note :: Int, velocity :: Int, atMs :: Number, durMs :: Number }
   -> Effect Int
-fanNoteAt outs tbl src ev =
-  map sum (traverse send (resolveLegs outs tbl src))
+fanNoteAt outs tbl src ev = do
+  midi <- map sum (traverse send (resolveLegs outs tbl src))
+  geode <- playGeodeAt tbl src ev
+  pure (midi + geode)
   where
   send r = case r.wire, r.out of
     Just w, Just o -> do
@@ -162,6 +167,37 @@ fanNoteAt outs tbl src ev =
                 }
               pure 1
     _, _ -> pure 0
+
+-- | Whether a source has a live Geode leg: one the page plays itself, so a head
+-- | routed only there is not "unreached" and does not fall back to the piano.
+hasGeode :: Table -> Source -> Boolean
+hasGeode tbl src = any isGeode (liveLegsFor tbl src)
+  where
+  isGeode l = case l.dest of
+    DGeode _ -> true
+    _ -> false
+
+-- | Play one note on every live Geode leg of a source, at an ABSOLUTE
+-- | performance-clock time, with each leg's offset. Returns how many played.
+-- |
+-- | These legs are the page's own in either mode: no port and no rig stands
+-- | between the page and the AudioWorklet, so Atlantis mode plays them too.
+playGeodeAt
+  :: Table
+  -> Source
+  -> { note :: Int, velocity :: Int, atMs :: Number, durMs :: Number }
+  -> Effect Int
+playGeodeAt tbl src ev = do
+  now <- perfNow
+  map sum $ traverse (one now) (liveLegsFor tbl src)
+  where
+  one now leg = case leg.dest of
+    DGeode d -> do
+      let note = if leg.note >= 0 then leg.note else ev.note
+      Geode.play d.firmware
+        { note, velocity: ev.velocity, delayMs: ev.atMs + leg.offsetMs - now, durMs: ev.durMs }
+      pure 1
+    _ -> pure 0
 
 -- | The drum lanes as `Reef.Routing` carries them, for the rig and for the
 -- | browser's own drum emit alike: every live leg that is a MIDI wire on a port

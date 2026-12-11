@@ -23,6 +23,8 @@ module Triggerfish.Routing.Store
 
 import Prelude
 
+import Triggerfish.Geode.Firmware (firmwareFromKey, firmwareKey)
+
 import Data.Array (drop, mapMaybe, take, unsnoc)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -110,6 +112,8 @@ destStr = case _ of
       [ show d.n, show d.begin, show d.end, if d.reverse then "1" else "0"
       , show d.gain, show d.chop, d.set
       ]
+  -- The firmware by its geode-web name.
+  DGeode d -> "geode:" <> firmwareKey d.firmware
   -- Same rule: every fixed field first, the port as the tail.
   DRamplePoly d ->
     "ramplepoly:" <> joinWith "|"
@@ -156,6 +160,7 @@ destOf s = case Str.indexOf (Pattern ":") s of
       "poly", [ n ] -> (\inst -> DPoly { inst, sortByPitch: false }) <$> instOf n
       "poly", [ n, f ] -> (\inst -> DPoly { inst, sortByPitch: f == "1" }) <$> instOf n
       "continuo", [ c ] -> (\channel -> DContinuo { channel }) <$> inRange 1 16 c
+      "geode", [ f ] -> (\firmware -> DGeode { firmware }) <$> firmwareFromKey f
       "rample", _ -> case take 6 parts of
         [ c, v, t, sl, p0, st ] ->
           case joinWith "|" (drop 6 parts) of

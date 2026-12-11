@@ -28,12 +28,7 @@
 -- | `http://<host>:3023` from another machine the load fails, and the page
 -- | says so in the console once.
 module Triggerfish.Geode
-  ( Firmware(..)
-  , allFirmwares
-  , firmwareKey
-  , firmwareFromKey
-  , firmwareLabel
-  , firmwareSummary
+  ( module Triggerfish.Geode.Firmware
   , Note
   , play
   , warm
@@ -41,7 +36,7 @@ module Triggerfish.Geode
 
 import Prelude
 
-import Data.Array (find, length, replicate, (!!))
+import Data.Array (length, replicate, (!!))
 import Data.Either (Either(..))
 import Data.Int (toNumber)
 import Data.Maybe (Maybe(..))
@@ -59,41 +54,8 @@ import Geode.Calcite as Calcite
 import Geode.Galena as Galena
 import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
 import Type.Proxy (Proxy(..))
-
--- | The firmwares this page can play. A closed type, so a firmware geode-web
--- | does not ship is a build error rather than a silent voice.
-data Firmware = Obsidian | Mica | Galena | Calcite
-
-derive instance Eq Firmware
-
-allFirmwares :: Array Firmware
-allFirmwares = [ Obsidian, Mica, Galena, Calcite ]
-
--- | Its name in geode-web, which is also its stored spelling.
-firmwareKey :: Firmware -> String
-firmwareKey = case _ of
-  Obsidian -> "obsidian"
-  Mica -> "mica"
-  Galena -> "galena"
-  Calcite -> "calcite"
-
-firmwareFromKey :: String -> Maybe Firmware
-firmwareFromKey k = find (\f -> firmwareKey f == k) allFirmwares
-
-firmwareLabel :: Firmware -> String
-firmwareLabel = case _ of
-  Obsidian -> "Obsidian"
-  Mica -> "Mica"
-  Galena -> "Galena"
-  Calcite -> "Calcite"
-
-firmwareSummary :: Firmware -> String
-firmwareSummary = case _ of
-  Obsidian -> "Obsidian (Plaits): 4-operator FM, the yellow bank's Tine"
-  Mica -> "Mica (Plaits): a McMullen chord on every note"
-  Galena -> "Galena (Rings): wide chords, overlapping tails"
-  Calcite -> "Calcite (Rings): resonators in just intonation"
 
 -- | One note: MIDI number, velocity (0–127), when (ms from now) and how long.
 -- | The same shape as `Vetula.Voice.Note`. A firmware is struck, not held, so
