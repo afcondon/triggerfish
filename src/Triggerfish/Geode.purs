@@ -28,10 +28,16 @@
 -- |
 -- | ## Notes have ends
 -- |
--- | A Plaits firmware is played as a module with TRIG and LEVEL patched: the
--- | trigger strikes, and LEVEL is a gate, open at the velocity until the note's
--- | end. Without the close, LEVEL stayed up and the last note held for ever.
--- | `silence` closes every gate, for a stop or a Hush.
+-- | A note is geode-web's held note: `noteOn` at its start, `noteOff` at its
+-- | end. On Plaits the gate times velocity holds LEVEL open until the
+-- | note-off, then the note dies away at DECAY's rate; on Rings `noteOn`
+-- | strums and the note-off does nothing. `silence` sends every module its
+-- | note-off now, for a stop or a Hush.
+-- |
+-- | A note-off ends only the note it names, and once queued it cannot be
+-- | withdrawn. So when a module still sounding is struck again at the same
+-- | pitch, the new note is nudged by a thousandth of a semitone (a tenth of a
+-- | cent): the old note-off no longer matches it, and does not cut it short.
 -- |
 -- | ## The first note loads
 -- |
@@ -112,35 +118,40 @@ instance IsSymbol f => Panel (Named f) where
   firmwareName _ = reflectSymbol (Proxy :: Proxy f)
   paramName (Named name) = name
 
--- | A loaded module, whatever its firmware: what can be done to it.
-type Module = { set :: String -> Number -> At -> Effect Unit, trigger :: At -> Effect Unit }
+-- | A loaded module, whatever its firmware: what can be done to it. Pitches
+-- | are MIDI notes; velocity is 0 to 1.
+type Module =
+  { set :: String -> Number -> At -> Effect Unit
+  , noteOn :: Number -> Number -> At -> Effect Unit
+  , noteOff :: Number -> At -> Effect Unit
+  }
 
--- | How a firmware is played: which param takes the pitch, over what range,
--- | relative to what (a Rings is played in semitones above its tonic), and
--- | whether LEVEL is a gate. These params are the host's, not the patch's.
+-- | How a firmware is played: the MIDI range its notes are held to, the
+-- | params set once at load, and the params a note drives (its pitch, and on
+-- | Plaits LEVEL and the patch flags the held note uses). Those are the
+-- | host's, not the patch's.
 type Realise =
-  { pitch :: String
-  , lo :: Int
+  { lo :: Int
   , hi :: Int
-  , offset :: Int
-  , gate :: Maybe String
   , setup :: Array (Tuple String Number)
+  , driven :: Array String
   }
 
 realise :: Firmware -> Realise
 realise = case _ of
-  Obsidian -> plaits (GA.paramName Obsidian.Note) 24 96 (GA.paramName Obsidian.Level)
-    [ GA.paramName Obsidian.TriggerPatched, GA.paramName Obsidian.LevelPatched ]
-  Mica -> plaits (GA.paramName Mica.Key) 36 72 (GA.paramName Mica.Level)
-    [ GA.paramName Mica.TriggerPatched, GA.paramName Mica.LevelPatched ]
+  Obsidian -> plaits 24 96
+    [ GA.paramName Obsidian.Note, GA.paramName Obsidian.Level, GA.paramName Obsidian.TriggerPatched, GA.paramName Obsidian.LevelPatched ]
+  Mica -> plaits 36 72
+    [ GA.paramName Mica.Key, GA.paramName Mica.Level, GA.paramName Mica.TriggerPatched, GA.paramName Mica.LevelPatched ]
+  -- a Rings note is V/OCT above its tonic: two octaves either side of it
   Galena -> rings (GA.paramName Galena.Note) (GA.paramName Galena.StrumPatched) (GA.paramName Galena.Tonic)
   Calcite -> rings (GA.paramName Calcite.VOct) (GA.paramName Calcite.StrumPatched) (GA.paramName Calcite.Tonic)
   where
-  plaits pitch lo hi level patched =
-    { pitch, lo, hi, offset: 0, gate: Just level, setup: map (\p -> Tuple p 1.0) patched }
+  plaits lo hi driven = { lo, hi, setup: [], driven }
   rings pitch strum tonic =
-    { pitch, lo: -24, hi: 24, offset: ringsTonic, gate: Nothing
-    , setup: [ Tuple strum 1.0, Tuple tonic (toNumber ringsTonic) ] }
+    { lo: ringsTonic - 24, hi: ringsTonic + 24
+    , setup: [ Tuple strum 1.0, Tuple tonic (toNumber ringsTonic) ]
+    , driven: [ pitch ] }
 
 ringsTonic :: Int
 ringsTonic = 60
@@ -150,7 +161,7 @@ ringsTonic = 60
 hostOwned :: Firmware -> Array String
 hostOwned f =
   let r = realise f
-  in [ r.pitch ] <> Array.fromFoldable r.gate <> map (\(Tuple p _) -> p) r.setup
+  in r.driven <> map (\(Tuple p _) -> p) r.setup
 
 -- | A synth's modules, as they stand.
 data Rack
@@ -158,12 +169,14 @@ data Rack
   | Failed
   | Ready (Array Module)
 
--- | A synth as it sounds: its rack, reef's allocator state, and when each
--- | module's last gate closes (in AudioContext seconds).
+-- | A synth as it sounds: its rack, reef's allocator state, and for each
+-- | module the pitch of its last note and when that note's note-off lands
+-- | (AudioContext seconds).
 type Live =
   { synth :: Synth
   , rack :: Rack
   , voices :: Voices
+  , lastPitch :: Array Number
   , heldUntil :: Array Number
   }
 
@@ -270,7 +283,7 @@ retire name l = do
 
 fresh :: Synth -> Rack -> Live
 fresh s rack =
-  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), heldUntil: replicate s.voices 0.0 }
+  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate s.voices (-1.0), heldUntil: replicate s.voices 0.0 }
 
 applyPatch :: Synth -> Module -> Effect Unit
 applyPatch s m = for_ (Object.toUnfoldable s.patch :: Array (Tuple String Number)) \(Tuple p v) ->
@@ -312,7 +325,9 @@ load ctx s = case s.firmware of
   named :: forall f. IsSymbol f => Proxy (Named f) -> Aff Module
   named p = do
     i <- GA.load distribution ctx p
-    let m = { set: \name v at -> GA.set i (Named name :: Named f) v at, trigger: GA.trigger i }
+    let m = { set: \name v at -> GA.set i (Named name :: Named f) v at
+            , noteOn: \pitch v at -> GA.noteOn i pitch (GA.Velocity v) at
+            , noteOff: \pitch at -> GA.noteOff i pitch at }
     liftEffect do
       for_ (realise s.firmware).setup \(Tuple param v) -> m.set param v Now
       applyPatch s m
@@ -333,11 +348,8 @@ play name n = do
       Ready modules -> strike modules l n
       _ -> pure unit
 
--- | Ask reef which voice takes the note, then strike that module.
--- |
--- | Reef's clock is this context's, in ms. A taken module's previous note
--- | still has its gate's close queued, later than this note's start; the gate
--- | is opened again just after it, so the old close does not cut this note.
+-- | Ask reef which voice takes the note, then hold it on that module from
+-- | its start to its end. Reef's clock is this context's, in ms.
 strike :: Array Module -> Live -> Note -> Effect Unit
 strike modules l n = do
   ctx <- context
@@ -353,24 +365,26 @@ strike modules l n = do
   for_ voice \i -> for_ (modules !! i) \m -> do
     let
       r = realise l.synth.firmware
-      held = fromMaybe 0.0 (l.heldUntil !! i)
-      level = toNumber (clamp 0 127 n.velocity) / 127.0
+      base = toNumber (clamp r.lo r.hi n.note)
+      sounding = fromMaybe 0.0 (l.heldUntil !! i) > at
+      -- the same pitch on a module still sounding: nudged, so the queued
+      -- note-off of the note before does not end this one
+      pitch = if sounding && (l.lastPitch !! i) == Just base then base + 0.001 else base
+      velocity = toNumber (clamp 0 127 n.velocity) / 127.0
       when' t = At (Seconds t)
-    m.set r.pitch (toNumber (clamp r.lo r.hi (n.note - r.offset))) (when' at)
-    for_ r.gate \g -> m.set g level (when' at)
-    m.trigger (when' at)
-    for_ r.gate \g -> do
-      when (held > at && held < end) (m.set g level (when' held))
-      m.set g 0.0 (when' end)
-    Ref.modify_ (Map.update (\cur -> Just cur { heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
+    m.noteOn pitch velocity (when' at)
+    m.noteOff pitch (when' end)
+    Ref.modify_ (Map.update (\cur -> Just cur
+      { lastPitch = fromMaybe cur.lastPitch (Array.updateAt i pitch cur.lastPitch)
+      , heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
   where
   voiceOf = case _ of
     Gate i true -> Just i
     Trigger i _ -> Just i
     _ -> Nothing
 
--- | Close every gate now: what a transport's stop or a Hush asks. A Plaits
--- | holds its LEVEL until it closes; a Rings rings out on its own.
+-- | Every module's note-off now: what a transport's stop or a Hush asks. A
+-- | Plaits dies away at DECAY's rate; a Rings rings out on its own.
 silence :: Effect Unit
 silence = do
   live <- Ref.read state.live
@@ -378,6 +392,6 @@ silence = do
   Ref.write (map (\l -> l { voices = (RV.allOff 0.0 l.voices).voices, heldUntil = map (const 0.0) l.heldUntil }) live) state.live
 
 close :: Live -> Effect Unit
-close l = case l.rack, (realise l.synth.firmware).gate of
-  Ready modules, Just g -> for_ modules \m -> m.set g 0.0 Now
-  _, _ -> pure unit
+close l = case l.rack of
+  Ready modules -> for_ (Array.zip modules l.lastPitch) \(Tuple m p) -> m.noteOff p Now
+  _ -> pure unit
