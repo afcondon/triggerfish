@@ -5091,6 +5091,11 @@ surface st
       Hunt Pads -> fieldSurface st
       Hunt Score -> scoreSurface st
       Hunt Voices -> scoreSurface st
+      -- the web app has no rig to record and no clip library to cut into
+      -- (AC, 2026-12-11: Voices and Review are for a full install)
+      Hunt River | Web.onTheWeb -> installedOnly "Review"
+        "On an installed Atlantis rig, Review keeps every note played, by voice and in time, so you can mark a passage, loop it, and cut it into the clip library."
+        (riverSurface st)
       Hunt River -> riverSurface st
 
 -- | Mint a fresh Perform session: a random seed → a monochrome glyph-triple alias,
@@ -5239,6 +5244,17 @@ captureHeadColor h = case h `mod` 6 of
 -- | **The river as a main-space view** (docs/kb/plans/vetula-one-surface.md,
 -- | step 2): the live river over the whole-session roll, beside the lattice
 -- | and the score rather than a mode of its own.
+-- | A view that needs the rig, as the web app shows it: faint and inert,
+-- | under a note of what an install gives (as the voices pane does).
+installedOnly :: forall w i. String -> String -> HH.HTML w i -> HH.HTML w i
+installedOnly title says view =
+  HH.div [ HP.style "position: absolute; inset: 0;" ]
+    [ HH.div [ HP.style "position: absolute; inset: 0; opacity: 0.3; pointer-events: none; filter: grayscale(1);", HP.attr (HH.AttrName "inert") "" ] [ view ]
+    , HH.div [ HP.style "position: absolute; top: 48px; left: 50%; transform: translateX(-50%); max-width: 440px; background: #fffdf8; border: 1px solid #d8cfb6; border-radius: 10px; box-shadow: 0 10px 36px rgba(0,0,0,0.14); padding: 22px 26px 18px; font-family: Georgia, serif; color: #3a3428;" ]
+        [ HH.div [ HP.style "font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: #8d7a4a; margin-bottom: 6px;" ] [ HH.text title ]
+        , HH.p [ HP.style "margin: 0 0 14px; font-size: 15px; line-height: 1.45;" ] [ HH.text says ]
+        , HH.a [ HP.href "https://trigger-fish.app/#installed", HP.target "_blank", HP.style "font-size: 13px; color: #8d7a4a;" ] [ HH.text "What the install involves \x2192" ] ] ]
+
 riverSurface :: forall m. State -> H.ComponentHTML Action Slots m
 riverSurface st =
   HH.div
