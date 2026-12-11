@@ -454,6 +454,9 @@ handleAction = case _ of
     st <- H.get
     for_ st.rig \bin -> liftEffect $ Transport.send (Binnacle.socket bin) "hush"
     post Bus.Hush
+    -- Continuo hears neither: a note stuck in one of its instruments outlived
+    -- Hush until Continuo was restarted (2026-12-11)
+    liftEffect Continuo.panic
 
   RoutingStored -> do
     mtbl <- liftEffect RStore.load

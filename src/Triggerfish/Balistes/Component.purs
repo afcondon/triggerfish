@@ -20,7 +20,7 @@ import Prelude
 
 import Triggerfish.Web as Web
 
-import Data.Array (concatMap, deleteAt, filter, find, head, insertAt, last, length, mapWithIndex, modifyAt, null, partition, range, (!!))
+import Data.Array (concatMap, deleteAt, filter, find, findIndex, head, insertAt, last, length, mapWithIndex, modifyAt, null, partition, range, (!!))
 import Data.Ord (abs)
 import Reef.Balistes.Kit as Kit
 import Data.Tuple (Tuple(..), fst, snd)
@@ -54,6 +54,8 @@ import Reef.Balistes.Fixed as RF
 import Triggerfish.Balistes.Model as M
 import Reef.Balistes.Pattern as P
 import Triggerfish.Routing.Model as RM
+import Triggerfish.Geode as Geode
+import Binnacle.Time (perfNow)
 import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.Store as RStore
 import Reef.Routing as RR
@@ -224,6 +226,8 @@ handleQuery = case _ of
     -- or the line it is following.
     when ((st.sounding == Rig || isJust st.follow) && s /= Rig) $
       for_ st.binnacle \bin -> toRigVoice bin "balistes-stop"
+    -- Geode legs play in either mode, so any stop ends their notes
+    when (st.sounding /= Silent && s == Silent) (liftEffect Geode.silence)
     -- Leaving Silent: the Grids model did not advance while stopped, so put it on
     -- the step the clock is at now, as if it had. Its step is the absolute step
     -- mod 32; only the perturbation draws (one per wrap) differ from a model that
@@ -396,15 +400,16 @@ handleAction = case _ of
         Nothing -> pure unit
         Just pat -> do
           let stepMs = 0.25 * 60000.0 / max 30.0 st.clockTempo
-          when audible $ liftEffect $
+          liftEffect $
             -- the SHARED fixed-rhythm render (Reef.Balistes.Fixed.renderFixed) — the
             -- exact code the BEAM voice runs, keyed off the same absolute step, so a
             -- pushed fixed rhythm plays in lockstep. The frontend projects its rich
             -- pattern onto the wire-flat reef pattern (toWire).
-            for_ (filter (\e -> Kit.audible st.mutes e.note) (RF.renderFixedFill (fillShown st) (P.toWire pat) (tick.index - offset))) \e ->
-              emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs
-                (max 0.0 (tick.delayMs + toNumber e.pushMs))
+            for_ (filter (\e -> Kit.audible st.mutes e.note) (RF.renderFixedFill (fillShown st) (P.toWire pat) (tick.index - offset))) \e -> do
+              let delay = max 0.0 (tick.delayMs + toNumber e.pushMs)
+              when audible $ emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs delay
                 e.note e.durMs e.velocity e.ratchet
+              unless following $ geodeHit st.routing stepMs delay e.note e.durMs e.velocity e.ratchet
           H.modify_ _ { playStep = (tick.index - offset) `mod` pat.steps }
       AGrids -> do
         let
@@ -420,17 +425,18 @@ handleAction = case _ of
           playedStep = bal0.step
           r = M.tick bal0
           stepMs = 0.25 * 60000.0 / max 30.0 st.clockTempo
-        when audible $ liftEffect $
+        liftEffect $
           -- the three Grids voices (step-quantised, firmware-faithful), resolved by
           -- the SHARED render decision (Reef.Balistes.Sim.renderStep) — the exact
           -- code the BEAM balistes voice runs. A firing HH that clears the OPEN
           -- boundary rings as an open hat and chokes its closed self; ratchet roll
           -- + per-voice Dilla push come back on each event. The runtime only
           -- schedules the result — front and rig can't diverge on the decision.
-          for_ (filter (\e -> Kit.audible st.mutes e.note) (Sim.renderStep bal0 playedStep r.fired)) \e ->
-            emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs
-              (max 0.0 (tick.delayMs + toNumber e.pushMs))
+          for_ (filter (\e -> Kit.audible st.mutes e.note) (Sim.renderStep bal0 playedStep r.fired)) \e -> do
+            let delay = max 0.0 (tick.delayMs + toNumber e.pushMs)
+            when audible $ emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs delay
               e.note e.durMs e.velocity e.ratchet
+            unless following $ geodeHit st.routing stepMs delay e.note e.durMs e.velocity e.ratchet
         H.modify_ \s -> s
           { bal = r.bal, playStep = playedStep
           -- r.bal is the state that plays NEXT, at absolute step tick.index + 1;
@@ -820,6 +826,7 @@ handleAction = case _ of
       _, _ ->
         liftEffect $ emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) 125.0 0.0
           (P.laneNote lane) 120.0 110 1
+    liftEffect $ geodeHit st.routing 125.0 0.0 (P.laneNote lane) 120.0 110 1
   PushBalistes -> do
     -- The routing table first, so the handoff's first hit already goes where
     -- the table says.
@@ -1136,6 +1143,20 @@ emitHit outs drums stepMs delay0 note durMs velocity n =
     in for_ (range 0 (n - 1)) \k ->
          void $ RO.sendAll outs (RR.drumSends drums
            { note, velocity, atMs: delay0 + toNumber k * sub, durMs: sub * 0.9, stepMs: sub })
+
+-- | One hit on its lane's Geode legs (`Routing.Out.playGeodeAt`): the page's
+-- | own in either mode, since no rig stands between it and its AudioWorklet,
+-- | so they sound in Atlantis too, where the BEAM plays the MIDI and gates. A
+-- | lane plays its kit note unless its leg names one; a ratchet is its hits.
+geodeHit :: RM.Table -> Number -> Number -> Int -> Number -> Int -> Int -> Effect Unit
+geodeHit tbl stepMs delay0 note durMs velocity n = for_ (findIndex (_ == note) kitNotes) \lane -> do
+  now <- perfNow
+  let rat = max 1 n
+      sub = stepMs / toNumber rat
+  for_ (range 0 (rat - 1)) \k ->
+    void $ RO.playGeodeAt tbl (RM.SDrumLane lane)
+      { note, velocity, atMs: now + delay0 + toNumber k * sub
+      , durMs: if rat <= 1 then durMs else sub * 0.9 }
 
 -- | Apply a function to library pattern `i` (no-op if out of range).
 -- | Apply `f` to the rhythm in bank entry `i` and write it back.

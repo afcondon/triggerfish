@@ -232,8 +232,12 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
     Drums ->
       [ one "fh2gate" "Modular" "FH-2 gates" "QuadDrum" "cv" (Just "fh2gate") ] <> rampleCols
         <> [ one "sample" "Samplers" "Sample voices" "SuperDirt" "sample" (Just "sample") ]
-  -- the Geode synths, played by the page itself (Triggerfish.Geode)
-  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> (env.synths <#> \s ->
+        <> synthCols
+  -- the Geode synths, played by the page itself (Triggerfish.Geode); the
+  -- drums take the synths but not the browser voice, which is a melodic
+  -- instrument's choice
+  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> synthCols
+  synthCols = (env.synths <#> \s ->
     one ("geode:" <> s.name) "Browser" s.name (firmwareLabel s.firmware <> " · " <> firmwareModule s.firmware) "geode" (Just ("geode-" <> s.name)))
     <> [ one newSynthKey "Browser" "+ synth" "Geode" "geode" Nothing ]
   known = map _.key fixed
