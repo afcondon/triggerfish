@@ -547,6 +547,7 @@ type State =
   , midiOut :: Maybe Midi.MidiOut
   , midiName :: String
   , auditionSel :: AuditionSel      -- where the audition goes (Off/Continuo/Midi); shell-driven
+  , browserVoice :: Voice.BrowserVoice  -- which voice the browser plays: the piano or a Geode firmware
   , previewChan :: Int              -- the MIDI channel chord/path AUDITION plays on (own
                                     -- routable channel, so ATLANTIS preview can be cued
                                     -- separately from the voices; 0-indexed like voices)
@@ -865,6 +866,7 @@ data Action
   | StaffDrop Event        -- a progression dropped on the staff: open it
   | VoicePulse Int         -- a note sounded on channel n: its voice's tile pulses
   | CycleSound             -- where previews sound: browser, continuo, MIDI, off
+  | CycleVoice             -- which voice the browser plays: piano, then each Geode firmware
   | SetSideDensity Int
   | LevelWheel Event Number -- the wheel over the field: step the level of detail
   | RollBass Int           -- roll the revoiced chord's bass to the next/previous chord tone
@@ -976,6 +978,7 @@ component = H.mkComponent
       , midiOut: Nothing
       , midiName: "…"
       , auditionSel: AuditionBrowser    -- the browser's voice until the rig answers (then Continuo)
+      , browserVoice: Voice.Piano       -- read from the store on Initialize
       -- chord/path auditions default to the canonical Vetula channel (MIDI ch 5,
       -- where the standard config parks a pad/strings) — `playChord` sends this raw
       -- to WebMIDI, so it's the 0-indexed toWire form of the canonical constant.
@@ -1924,6 +1927,8 @@ handleActionCore = case _ of
     scenes <- liftEffect $ Library.open sceneDoc [] (HS.notify sceneL unit)
     H.modify_ _ { perfScenes = scenes.items, sceneShelf = Just scenes.shelf }
     -- Where this viewer chose to hear auditions, if they have.
+    voice <- liftEffect Voice.chosen
+    H.modify_ _ { browserVoice = voice }
     msound <- liftEffect Store.loadSound
     for_ (msound >>= soundFromValue) \sel -> H.modify_ _ { auditionSel = sel, soundChosen = true }
     -- Announce the opening stage so the shell can write a COMPLETE URL from a cold
@@ -2148,6 +2153,12 @@ handleActionCore = case _ of
     liftEffect (Store.saveSound (soundValue nxt))
     setSound nxt
 
+
+  CycleVoice -> do
+    s <- H.get
+    let nxt = Voice.nextVoice s.browserVoice
+    liftEffect (Voice.choose nxt)
+    H.modify_ _ { browserVoice = nxt }
 
   MidiReady mout nm ->
     H.modify_ _ { midiOut = mout, midiName = nm }
@@ -4596,6 +4607,12 @@ soundControls st =
       [ barBtn ink (st.auditionSel /= AuditionOff) ("\x266a " <> soundValue st.auditionSel)
           ("where previews sound (" <> st.midiName <> ") \x00b7 click: browser \x2192 continuo \x2192 MIDI \x2192 off") CycleSound ]
   ]
+    -- the browser's voice, only while previews sound there
+    <> (if st.auditionSel == AuditionBrowser then
+          [ barGroup ink
+              [ barBtn ink (st.browserVoice /= Voice.Piano) (Voice.voiceLabel st.browserVoice)
+                  ("the browser's voice: " <> Voice.voiceTitle st.browserVoice <> " \x00b7 click: piano \x2192 obsidian \x2192 mica \x2192 galena \x2192 calcite") CycleVoice ] ]
+        else [])
   where
   -- on the score, its engraving ink (CR-15)
   ink = onScore st.stage

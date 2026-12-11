@@ -63,6 +63,7 @@ package:
     - web-storage
     - unsafe-reference
     - const
+    - geode-audio     # the Geode firmwares as browser instruments (music/geode-web)
   test:
     main: Triggerfish.Harness
     dependencies:
@@ -122,5 +123,12 @@ workspace:
       path: ../../../purescript-hylograph-libs/purescript-hylograph-layout
     hylograph-graph:
       path: ../../../purescript-hylograph-libs/purescript-hylograph-graph
+    # The Geode firmwares (Mutable Instruments alt firmwares compiled to WASM)
+    # as AudioWorklet instruments. geode-web is READ-ONLY here: developed on
+    # the Mini, pulled for new voices; its INTERFACE.md is the contract and its
+    # CHANGELOG.md says what a pull changes. Its web/ is served at /geode/ on
+    # :3023 (the Atlantis fixture's -mount).
+    geode-audio:
+      path: ../../geode-web/purs/geode-audio
   packageSet:
     registry: 77.13.1

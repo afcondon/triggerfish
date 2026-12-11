@@ -66,3 +66,13 @@ export const playNote_ = (note) => (velocity) => (delayMs) => (durMs) => () => {
     o.stop(end + release + 0.05);
   }
 };
+
+// The chosen browser voice, kept in this browser so every page on the origin
+// plays the same one (Vetula.Voice).
+const voiceStoreKey = "triggerfish.browserVoice";
+export const loadVoiceImpl = () => {
+  try { return localStorage.getItem(voiceStoreKey); } catch (_) { return null; }
+};
+export const saveVoice = (v) => () => {
+  try { localStorage.setItem(voiceStoreKey, v); } catch (_) { /* private mode: the choice lasts the page */ }
+};

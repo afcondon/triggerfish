@@ -20,6 +20,7 @@
             "foldable-traversable",
             "foreign",
             "foreign-object",
+            "geode-audio",
             "halogen",
             "halogen-subscriptions",
             "halogen-svg-elems",
@@ -728,6 +729,9 @@
       "bosun-protocol": {
         "path": "../../../ShapedSteer/bosun/protocol"
       },
+      "geode-audio": {
+        "path": "../../geode-web/purs/geode-audio"
+      },
       "halogen-widgets": {
         "path": "../../../purescript-halogen-widgets"
       },
@@ -778,6 +782,21 @@
         "tailrec",
         "transformers",
         "unsafe-coerce"
+      ]
+    },
+    "aff-promise": {
+      "type": "registry",
+      "version": "4.0.0",
+      "integrity": "sha256-Jgp3y+NWuuAmwz2V3LlWoX+AvxqfVglY77N5zTw8xnI=",
+      "dependencies": [
+        "aff",
+        "control",
+        "effect",
+        "either",
+        "exceptions",
+        "foreign",
+        "prelude",
+        "transformers"
       ]
     },
     "amphora-api": {
@@ -1251,6 +1270,18 @@
         "tailrec",
         "tuples",
         "unfoldable"
+      ]
+    },
+    "geode-audio": {
+      "type": "local",
+      "path": "../../geode-web/purs/geode-audio",
+      "dependencies": [
+        "aff",
+        "aff-promise",
+        "effect",
+        "newtype",
+        "nullable",
+        "prelude"
       ]
     },
     "graphs": {
