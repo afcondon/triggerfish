@@ -54,6 +54,7 @@ import Triggerfish.Odonus.Twister as Tw
 import Binnacle.Scheduler as Scheduler
 import Binnacle.Time as Time
 import Vetula.Voice as Voice
+import Triggerfish.Geode as Geode
 import Binnacle.Transport as Transport
 import Reef.Input as RI
 import Reef.Route as Route
@@ -204,6 +205,8 @@ handleQuery = case _ of
     st <- H.get
     let wasLocal = st.sounding == Local
         nowLocal = s == Local
+    -- Geode legs play in either mode, so any stop closes their gates
+    when (st.sounding /= Silent && s == Silent) (liftEffect Geode.silence)
     when (wasLocal && not nowLocal) do
       -- Let go of every held note and every voice an allocator still thinks
       -- is sounding: a transport that merely stops ticking would leave them.

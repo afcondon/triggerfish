@@ -13,8 +13,15 @@
 -- | lands at the start of a 128-frame quantum. Two notes sent to one instance in
 -- | the same quantum would both strike the second pitch, so a chord collapses to
 -- | a unison. Each firmware is therefore a small RACK of identical modules, and
--- | each note goes to the next one round the rack, so a chord's notes land on
--- | different modules and a struck note rings on while the next is played.
+-- | each note goes to the module idle longest, so a chord's notes land on
+-- | different modules and a note rings on while the next is played.
+-- |
+-- | ## Notes have ends
+-- |
+-- | A Plaits firmware is played as a module with TRIG and LEVEL patched: the
+-- | trigger strikes, and LEVEL is a gate, open at the velocity until the note's
+-- | end. Without the close, LEVEL stayed up and the last note held for ever.
+-- | `silence` closes every gate, for a stop or a Hush.
 -- |
 -- | ## The first note loads
 -- |
@@ -31,15 +38,17 @@ module Triggerfish.Geode
   ( module Triggerfish.Geode.Firmware
   , Note
   , play
+  , silence
   , warm
   ) where
 
 import Prelude
 
-import Data.Array (length, replicate, (!!))
+import Data.Array (mapWithIndex, replicate, updateAt, (!!))
+import Data.Foldable (minimumBy)
 import Data.Either (Either(..))
 import Data.Int (toNumber)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Traversable (for_, traverse)
 import Effect (Effect)
 import Effect.Aff (Aff, attempt, launchAff_)
@@ -58,8 +67,7 @@ import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, 
 import Type.Proxy (Proxy(..))
 
 -- | One note: MIDI number, velocity (0–127), when (ms from now) and how long.
--- | The same shape as `Vetula.Voice.Note`. A firmware is struck, not held, so
--- | the length is the firmware's own decay's business and is not used.
+-- | The same shape as `Vetula.Voice.Note`.
 type Note = { note :: Int, velocity :: Int, delayMs :: Number, durMs :: Number }
 
 -- | Where geode-web's `web/` is served, on this page's origin.
@@ -70,12 +78,15 @@ distribution = Distribution "/geode/"
 rackSize :: Int
 rackSize = 4
 
--- | A firmware's rack, as it stands.
+-- | A firmware's rack, as it stands. Each module carries the AudioContext time
+-- | its last note's gate closes, so a note goes to the module idle longest.
 data Rack p
   = Unloaded
   | Loading
   | Failed
-  | Ready { modules :: Array (Instrument p), next :: Int }
+  | Ready (Array (Module p))
+
+type Module p = { instrument :: Instrument p, heldUntil :: Number }
 
 -- | Every rack, and the one AudioContext they share (48 kHz, as the firmwares'
 -- | time constants require). Module-level, as the piano's context is: the
@@ -120,13 +131,27 @@ warm = case _ of
   Galena -> ensure racks.galena setupGalena
   Calcite -> ensure racks.calcite setupCalcite
 
--- | Play one note on a firmware, at `delayMs` from now.
+-- | Play one note on a firmware, at `delayMs` from now, for `durMs`.
 play :: Firmware -> Note -> Effect Unit
 play f n = case f of
   Obsidian -> strike racks.obsidian setupObsidian (plaits Obsidian.Note Obsidian.Level 24 96) n
   Mica -> strike racks.mica setupMica (plaits Mica.Key Mica.Level 36 72) n
   Galena -> strike racks.galena setupGalena (rings Galena.Note) n
   Calcite -> strike racks.calcite setupCalcite (rings Calcite.VOct) n
+
+-- | Close every gate now: what a transport's stop or a Hush asks. The Plaits
+-- | firmwares hold their LEVEL until it closes; a Rings rings out on its own.
+silence :: Effect Unit
+silence = do
+  close racks.obsidian Obsidian.Level
+  close racks.mica Mica.Level
+  where
+  close :: forall p. Panel p => Ref (Rack p) -> p -> Effect Unit
+  close ref level = Ref.read ref >>= case _ of
+    Ready modules -> do
+      for_ modules \m -> GA.set m.instrument level 0.0 Now
+      Ref.write (Ready (map (_ { heldUntil = 0.0 }) modules)) ref
+    _ -> pure unit
 
 -- | Load a rack once: Unloaded → Loading → Ready (or Failed, said once).
 ensure :: forall p. Panel p => Ref (Rack p) -> (Instrument p -> Aff Unit) -> Effect Unit
@@ -140,46 +165,71 @@ ensure ref setup = Ref.read ref >>= case _ of
         for_ modules \m -> setup m *> GA.toSpeakers ctx m
         pure modules
       liftEffect case result of
-        Right modules -> Ref.write (Ready { modules, next: 0 }) ref
+        Right modules -> Ref.write (Ready (map { instrument: _, heldUntil: 0.0 } modules)) ref
         Left err -> do
           Ref.write Failed ref
           Console.warn ("Geode: could not load a firmware from /geode/ (AudioWorklet needs https or localhost): " <> show err)
   _ -> pure unit
 
--- | Strike the next module round the rack; a rack still loading drops it.
+-- | When a struck note starts and its gate closes, in AudioContext seconds,
+-- | and when the module's previous note's gate closes if that is later than
+-- | this note's start (the module was taken while still held).
+type Timing = { at :: Number, end :: Number, stolenUntil :: Maybe Number }
+
+-- | Strike the module idle longest (its last gate closed earliest), so a
+-- | chord's notes land on different modules and a held note is taken only
+-- | when every module is held. A rack still loading drops the note.
 strike
   :: forall p
    . Panel p
   => Ref (Rack p)
   -> (Instrument p -> Aff Unit)
-  -> (Instrument p -> Note -> At -> Effect Unit)
+  -> (Instrument p -> Note -> Timing -> Effect Unit)
   -> Note
   -> Effect Unit
 strike ref setup sound n = Ref.read ref >>= case _ of
-  Ready r -> for_ (r.modules !! r.next) \m -> do
-    Ref.write (Ready r { next = (r.next + 1) `mod` length r.modules }) ref
+  Ready modules -> for_ (idlest modules) \i -> for_ (modules !! i) \m -> do
     ctx <- context
     Seconds now <- GA.currentTime ctx
-    sound m n (At (Seconds (now + 0.01 + max 0.0 n.delayMs / 1000.0)))
+    let
+      at = now + 0.01 + max 0.0 n.delayMs / 1000.0
+      end = at + max 0.02 (n.durMs / 1000.0)
+      stolenUntil = if m.heldUntil > at then Just m.heldUntil else Nothing
+    Ref.write (Ready (fromMaybe modules (updateAt i m { heldUntil = end } modules))) ref
+    sound m.instrument n { at, end, stolenUntil }
   Loading -> pure unit
   Failed -> pure unit
   Unloaded -> ensure ref setup
+  where
+  idlest modules = map _.i (minimumBy (comparing _.held) (mapWithIndex (\i m -> { i, held: m.heldUntil }) modules))
 
--- | A Plaits firmware: the pitch on NOTE, the velocity on LEVEL (with TRIG and
--- | LEVEL both patched, LEVEL is the accent), then the trigger.
-plaits :: forall p. Panel p => p -> p -> Int -> Int -> Instrument p -> Note -> At -> Effect Unit
-plaits noteParam levelParam lo hi m n at = do
-  GA.set m noteParam (toNumber (clamp lo hi n.note)) at
-  GA.set m levelParam (velocity n) at
-  GA.trigger m at
+-- | A Plaits firmware: the pitch on NOTE, then a GATE on LEVEL, as a cable in
+-- | LEVEL would carry one: open at the velocity with the trigger, closed at the
+-- | note's end. With LEVEL patched a Plaits holds its gate open for as long as
+-- | LEVEL stays up, so a note that never closed rang on for ever (Mica held
+-- | every chord left when a route was turned off, AC 2026-12-11).
+-- |
+-- | A taken module's previous note still has its close queued, later than this
+-- | note's start; the gate is opened again just after it, so the old note's
+-- | close does not cut this one.
+plaits :: forall p. Panel p => p -> p -> Int -> Int -> Instrument p -> Note -> Timing -> Effect Unit
+plaits noteParam levelParam lo hi m n t = do
+  GA.set m noteParam (toNumber (clamp lo hi n.note)) (at t.at)
+  GA.set m levelParam (velocity n) (at t.at)
+  GA.trigger m (at t.at)
+  for_ t.stolenUntil \old -> when (old < t.end) (GA.set m levelParam (velocity n) (at old))
+  GA.set m levelParam 0.0 (at t.end)
+  where
+  at x = At (Seconds x)
 
 -- | A Rings firmware: the pitch is V/oct above a fixed tonic (±24 semitones),
 -- | then the strum. Rings allocates its own voices, so tails overlap within a
 -- | module as well as across the rack.
-rings :: forall p. Panel p => p -> Instrument p -> Note -> At -> Effect Unit
-rings noteParam m n at = do
-  GA.set m noteParam (toNumber (clamp (-24) 24 (n.note - ringsTonic))) at
-  GA.trigger m at
+-- | (No gate: a Rings has no LEVEL, and rings out by its own damping.)
+rings :: forall p. Panel p => p -> Instrument p -> Note -> Timing -> Effect Unit
+rings noteParam m n t = do
+  GA.set m noteParam (toNumber (clamp (-24) 24 (n.note - ringsTonic))) (At (Seconds t.at))
+  GA.trigger m (At (Seconds t.at))
 
 ringsTonic :: Int
 ringsTonic = 60
