@@ -29,7 +29,6 @@ module Triggerfish.Routing.Out
   , ResolvedLeg
   , resolveLegs
   , fanNoteAt
-  , hasGeode
   , playGeodeAt
   , drumRouting
   , soloDrumRouting
@@ -167,15 +166,6 @@ fanNoteAt outs tbl src ev = do
                 }
               pure 1
     _, _ -> pure 0
-
--- | Whether a source has a live Geode leg: one the page plays itself, so a head
--- | routed only there is not "unreached" and does not fall back to the piano.
-hasGeode :: Table -> Source -> Boolean
-hasGeode tbl src = any isGeode (liveLegsFor tbl src)
-  where
-  isGeode l = case l.dest of
-    DGeode _ -> true
-    _ -> false
 
 -- | Play one note on every live Geode leg of a source, at an ABSOLUTE
 -- | performance-clock time, with each leg's offset. Returns how many played.

@@ -81,6 +81,7 @@ import Triggerfish.Routing.Model as RM
 import Vetula.StageCards as StageCards
 import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.VetulaSync as VetulaSync
+import Vetula.Voice as Voice
 import Triggerfish.Routing.Store as RStore
 import Triggerfish.SampleSets (SampleSet)
 import Triggerfish.SampleSets as SampleSets
@@ -169,6 +170,8 @@ type State =
   , focus :: Maybe String
   , sheet :: Maybe String
   , foldDrums :: Boolean
+  -- the browser's own voice (Vetula.Voice), shown and changed in the matrix
+  , browserVoice :: Voice.BrowserVoice
   -- the Vetula routing last written to the stage (`vetula/routing`)
   , vetulaSent :: Maybe String
   -- the chart's switches: Diaphus drawn on the rig's MIDI path, and every
@@ -231,6 +234,7 @@ data Action
   | PickCell (Maybe Matrix.Pick)
   | OpenSheet (Maybe String)
   | FoldDrums Boolean
+  | CycleVoice
   | SetTempo String
   | BumpTempo Tempo.Bump
   | TempoStored
@@ -265,7 +269,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -589,7 +593,15 @@ handleAction = case _ of
 
   NoOp -> pure unit
 
-  OpenMatrix g focus -> H.modify_ _ { matrix = Just g, focus = focus, pick = Nothing, sheet = Nothing }
+  OpenMatrix g focus -> do
+    -- the voice may have been changed in Vetula since: read it as it opens
+    voice <- liftEffect Voice.chosen
+    H.modify_ _ { matrix = Just g, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice }
+  CycleVoice -> do
+    st <- H.get
+    let next = Voice.nextVoice st.browserVoice
+    liftEffect (Voice.choose next)
+    H.modify_ _ { browserVoice = next }
 
   CloseMatrix -> do
     H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing, sheet = Nothing }
@@ -688,7 +700,8 @@ render st =
           { table: st.table, ports: st.ports, continuo: st.continuo, continuoOutput: st.continuoOutput, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums
           , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
-          , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix }
+          , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
+          , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice }
     ]
 
 -- | The signal-flow chart: what the open pages drive, by the path the mode

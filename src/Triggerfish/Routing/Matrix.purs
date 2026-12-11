@@ -81,6 +81,9 @@ type Env i =
   -- every note off in Continuo
   , onPanic :: i
   , onGrid :: Grid -> i
+  -- the browser's own voice, as Vetula.Voice names it, and the next one
+  , browserVoice :: { label :: String, title :: String }
+  , onCycleVoice :: i
   , onFold :: Boolean -> i
   , onClose :: i
   }
@@ -148,6 +151,10 @@ keyIn grid env dest = case grid, dest of
 continuoAll :: String
 continuoAll = "continuo-all"
 
+-- | The browser voice's column: the fallback, not a route (`voiceCell`).
+voiceKey :: String
+voiceKey = "browser-voice"
+
 -- | The column of Continuo legs on a channel no instrument listens on.
 continuoUnheard :: String
 continuoUnheard = "continuo:unheard"
@@ -212,8 +219,8 @@ columns grid env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group gr
       [ one "fh2gate" "Modular" "FH-2 gates" "QuadDrum" "cv" (Just "fh2gate") ] <> rampleCols
         <> [ one "sample" "Samplers" "Sample voices" "SuperDirt" "sample" (Just "sample") ]
   -- the Geode firmwares, played by the page itself (Triggerfish.Geode)
-  geodeCols = allFirmwares <#> \f ->
-    one ("geode:" <> firmwareKey f) "Browser" (firmwareLabel f) ("Geode · " <> firmwareModule f) "geode" (Just ("geode-" <> firmwareKey f))
+  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> (allFirmwares <#> \f ->
+    one ("geode:" <> firmwareKey f) "Browser" (firmwareLabel f) ("Geode · " <> firmwareModule f) "geode" (Just ("geode-" <> firmwareKey f)))
   known = map _.key fixed
   used = filter here (nub (concatMap (\src -> map (keyIn grid env <<< _.dest) (RM.legsFor env.table src)) (sources grid env.table <> (if grid == Drums then [] else map RM.cardSource env.cards))))
   -- Continuo's grid draws Continuo's columns and no others
@@ -328,8 +335,9 @@ view grid env =
       ]
   colHead c =
     HH.th ([ cls ("col" <> (if c.missing then " missing" else "") <> (if focused c || env.sheet == Just c.key then " focus" else "") <> (if hasSheet c.key then " has-sheet" else ""))
-           , HP.title (if c.key == continuoAll then "Continuo: open its instruments and mixer" else if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
-           <> (if c.key == continuoAll then [ HE.onClick \_ -> env.onGrid Hosted ]
+           , HP.title (if c.key == voiceKey then "the voice a head plays when nothing else reaches it: " <> env.browserVoice.title <> " \x00b7 click for the next voice" else if c.key == continuoAll then "Continuo: open its instruments and mixer" else if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
+           <> (if c.key == voiceKey then [ HE.onClick \_ -> env.onCycleVoice ]
+               else if c.key == continuoAll then [ HE.onClick \_ -> env.onGrid Hosted ]
                else if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if env.sheet == Just c.key then Nothing else Just c.key) ] else []))
       [ HH.span [ cls "lab" ]
           [ HH.b_ [ HH.text c.name ]
@@ -359,7 +367,40 @@ view grid env =
     [ RM.SDrumLane i ] -> [ HH.text (laneLabel i) ]
     [ src ] -> [ HH.text (RM.sourceLabel src) ]
     _ -> [ HH.text (Str.joinWith " · " (map whose group)) ]
-  cell group c =
+  cell group c
+    | c.key == voiceKey = voiceCell group
+    | otherwise = routeCell group c
+  -- The browser voice's column: not a route but the fallback, shown so it can
+  -- be seen and stopped. A ghost where a head will fall back (its ✕ keeps the
+  -- head silent instead), "silent" where it has been told not to (a click
+  -- restores the fallback), nothing where a route reaches.
+  voiceCell group =
+    let
+      src = fromMaybe (RM.SDrumLane 0) (Array.head group)
+      falls = RM.fallsToBrowser env.ports env.table src
+      silenced = not (RM.fallsBackFor env.table src) && not (Array.any (RM.reachesInSolo env.ports) (RM.legsFor env.table src))
+    in case src of
+      RM.SOdonusHead _
+        | falls ->
+            HH.td [ cls "filled" ]
+              [ HH.div [ cls "hit", HP.title (whose src <> " plays the browser voice (" <> env.browserVoice.label <> "): nothing else reaches it") ]
+                  [ HH.span [ cls "dot geode ghost" ] [] ]
+              , HH.button
+                  [ cls "unroute", HP.title ("keep " <> whose src <> " silent instead")
+                  , HE.onClick \_ -> env.onEdits (map (\s -> SetFallsBack s false) group) ]
+                  [ HH.text "\x00d7" ]
+              ]
+        | silenced ->
+            HH.td []
+              [ HH.div
+                  [ cls "hit", HP.title (whose src <> " is silent: nothing reaches it, and it does not play the browser voice \x00b7 click to play it")
+                  , HE.onClick \_ -> env.onEdits (map (\s -> SetFallsBack s true) group) ]
+                  [ HH.span [ cls "silenced" ] [ HH.text "silent" ] ]
+              ]
+      RM.SOdonusHead _ ->
+        HH.td [] [ HH.div [ cls "hit", HP.title (whose src <> " reaches its routes, so the browser voice is not needed") ] [] ]
+      _ -> HH.td [] [ HH.div [ cls "hit", HP.title "only Odonus heads fall back to the browser voice" ] [] ]
+  routeCell group c =
     let
       src = fromMaybe (RM.SDrumLane 0) (Array.head group)
       here = legsIn grid env src c.key

@@ -54,6 +54,10 @@ module Triggerfish.Routing.Model
   , legsFor
   , liveLegsFor
   , setLegs
+  , fallsBackFor
+  , setFallsBack
+  , reachesInSolo
+  , fallsToBrowser
   , cardSource
   , cardChannelOf
   , cardLegs
@@ -388,7 +392,12 @@ legWire leg = wireOf leg.dest <#> \w ->
     DContinuo _ -> true
     _ -> false
 
-type Route = { source :: Source, legs :: Array Leg }
+-- | `fallsBack`: whether the source, when none of its legs reaches anything a
+-- | page can play in Solo, sounds in the browser's own voice rather than not at
+-- | all (AC, 2026-10-27). On by default; turned off per source in the matrix's
+-- | browser-voice column, where the fallback is shown (AC, 2026-12-11: it had
+-- | been invisible, so it read as a route that could not be cancelled).
+type Route = { source :: Source, legs :: Array Leg, fallsBack :: Boolean }
 
 type Table = Array Route
 
@@ -443,14 +452,14 @@ defaultTable = defaultTableFor []
 -- | somewhere a player can change them.
 defaultTableFor :: Array String -> Table
 defaultTableFor ports =
-  odonus <> drums <> [ { source: SVetulaVoice "", legs: [ midiLeg iac 5 ] } ]
+  odonus <> drums <> [ { source: SVetulaVoice "", legs: [ midiLeg iac 5 ], fallsBack: true } ]
   where
   iac = defaultPort ports
   midiLeg port ch = { dest: DMidi { port, channel: ch }, offsetMs: 0.0, on: true, note: -1 }
   envLeg slot = { dest: DFh2Env { slot }, offsetMs: 0.0, on: true, note: -1 }
   gateLeg note jack = { dest: DFh2Gate { note, jack }, offsetMs: 0.0, on: true, note: -1 }
   odonus =
-    map (\h -> { source: SOdonusHead h, legs: [ midiLeg iac (h + 1), envLeg (h + 1) ] })
+    map (\h -> { source: SOdonusHead h, legs: [ midiLeg iac (h + 1), envLeg (h + 1) ], fallsBack: true })
       [ 0, 1, 2, 3 ]
   -- canonKit order: BD SD CP RS CH PH OH LT MT HT RD RB CR CW TB SH.
   -- The breakout script's four: BD→5, SD→6, CP→7, HH(CH)→8 (GT 1-4 are left
@@ -463,7 +472,7 @@ defaultTableFor ports =
     4 -> [ gateLeg 42 8 ]
     _ -> []
   drums =
-    mapWithIndex (\i _ -> { source: SDrumLane i, legs: [ newLeg (SDrumLane i) (DMidi { port: iac, channel: 10 }) ] <> gateOf i })
+    mapWithIndex (\i _ -> { source: SDrumLane i, legs: [ newLeg (SDrumLane i) (DMidi { port: iac, channel: 10 }) ] <> gateOf i, fallsBack: true })
       kitNotes
 
 -- | Every leg declared for a source, muted ones included (the editor wants those).
@@ -481,7 +490,30 @@ liveLegsFor tbl src = filter _.on (legsFor tbl src)
 setLegs :: Source -> Array Leg -> Table -> Table
 setLegs src legs tbl = case findIndex (\r -> r.source == src) tbl of
   Just i -> mapWithIndex (\j r -> if j == i then r { legs = legs } else r) tbl
-  Nothing -> snoc tbl { source: src, legs }
+  Nothing -> snoc tbl { source: src, legs, fallsBack: true }
+
+-- | Whether a source falls back to the browser voice when nothing else reaches.
+fallsBackFor :: Table -> Source -> Boolean
+fallsBackFor tbl src = maybe true _.fallsBack (find (\r -> r.source == src) tbl)
+
+setFallsBack :: Source -> Boolean -> Table -> Table
+setFallsBack src on tbl = case findIndex (\r -> r.source == src) tbl of
+  Just i -> mapWithIndex (\j r -> if j == i then r { fallsBack = on } else r) tbl
+  Nothing -> snoc tbl { source: src, legs: [], fallsBack: on }
+
+-- | Whether a leg reaches something a page plays in Solo: never an interface,
+-- | which only the rig sends to; a port that is here; a Geode firmware, which
+-- | the page plays itself.
+reachesInSolo :: Array String -> Leg -> Boolean
+reachesInSolo ports leg =
+  leg.on && not (isInterface leg.dest) && reachOf { found: ports, rigUp: false } leg.dest == Reachable
+
+-- | Whether a source plays the browser voice in Solo: none of its live legs
+-- | reaches anything, and it has not been told to keep silent. The ONE rule:
+-- | the page that plays and the matrix that shows it both ask this.
+fallsToBrowser :: Array String -> Table -> Source -> Boolean
+fallsToBrowser ports tbl src =
+  fallsBackFor tbl src && not (any (reachesInSolo ports) (legsFor tbl src))
 
 -- | A Vetula card's row. A card's address is its channel (`ch3` in its line),
 -- | so the row is keyed by it: `vetula.voice.ch3` in the store.

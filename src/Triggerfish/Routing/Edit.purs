@@ -46,6 +46,8 @@ data Edit
   -- the note a drum lane's MIDI leg sends: a number, or "" for the hit's own
   -- (its GM note)
   | SetNote RM.Source Int String
+  -- whether the source plays the browser voice when nothing else reaches
+  | SetFallsBack RM.Source Boolean
 
 -- | The table after the edit, or `Nothing` when there is nothing to change: a
 -- | field mid-typing, or an unknown kind of leg.
@@ -62,6 +64,7 @@ apply ctx edit tbl = case edit of
   SetNote src i v
     | String.trim v == "" -> Just (modify src i _ { note = -1 })
     | otherwise -> (\n -> modify src i _ { note = clamp 0 127 n }) <$> Int.fromString (String.trim v)
+  SetFallsBack src on -> Just (RM.setFallsBack src on tbl)
   where
   modify src i f = RM.modifyLeg src i f tbl
   chooseSet set = case _ of

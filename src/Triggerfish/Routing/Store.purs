@@ -38,7 +38,9 @@ import Triggerfish.Routing.Model (Destination(..), InstrumentId(..), Leg, fh2Voi
 -- | The on-disk shape. Sources and destinations are flat strings so that a row
 -- | this build doesn't understand can be dropped individually, rather than
 -- | poisoning the whole table.
-type Saved = { routes :: Array { source :: String, legs :: Array StoredLeg } }
+-- | `fallsBack` is absent from tables saved before 2026-12-11, and reads as
+-- | true: every source fell back then.
+type Saved = { routes :: Array { source :: String, legs :: Array StoredLeg, fallsBack :: Nullable Boolean } }
 
 -- | `note` is absent from a leg saved before legs carried one (2026-10-13):
 -- | it takes the default a new leg would (`RM.newLeg`), so a drum lane's MIDI
@@ -217,7 +219,7 @@ save tbl = _save storeKey (_stringify env)
   where
   env :: Saved
   env = { routes: map row tbl }
-  row r = { source: sourceKey r.source, legs: map leg r.legs }
+  row r = { source: sourceKey r.source, legs: map leg r.legs, fallsBack: toNullable (Just r.fallsBack) }
   leg l = { dest: destStr l.dest, offsetMs: l.offsetMs, on: l.on, note: toNullable (Just l.note) }
 
 -- | Move legs off an IAC bus that is gone (`RM.healPorts`), given the ports
@@ -243,7 +245,7 @@ load = do
   where
   row r = case sourceOf r.source of
     Nothing -> Nothing
-    Just src -> Just ({ source: src, legs: mapMaybe (leg src) r.legs } :: Route)
+    Just src -> Just ({ source: src, legs: mapMaybe (leg src) r.legs, fallsBack: fromMaybe true (toMaybe r.fallsBack) } :: Route)
   leg :: Source -> StoredLeg -> Maybe Leg
   leg src l = case destOf l.dest of
     Nothing -> Nothing

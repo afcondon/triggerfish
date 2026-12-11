@@ -742,10 +742,10 @@ dispatch = case _ of
         let
           solo = RO.soloRouting st.outs st.routing (map RM.SOdonusHead [ 0, 1, 2, 3 ])
           reaches fv = not (null st.outs) && maybe false (not <<< null) (solo.voices !! fv.f.headIdx)
-          -- a head routed to a Geode firmware is reached: the page plays it
-          -- below, so it does not fall back to the piano as well
-          geodeHead fv = RO.hasGeode st.routing (RM.SOdonusHead fv.f.headIdx)
-          toBrowser = filter (\fv -> not (reaches fv) && not (geodeHead fv)) firedV
+          -- the browser voice, by the one rule the matrix shows it with: no
+          -- live leg reaches (a Geode firmware does) and the head has not
+          -- been told to keep silent
+          toBrowser = filter (\fv -> RM.fallsToBrowser (RO.portNames st.outs) st.routing (RM.SOdonusHead fv.f.headIdx)) firedV
           toMidi = filter reaches firedV
         liftEffect $ for_ toBrowser \fv ->
           browserNote (emitAtMs + subMs fv.f) (gateMsFor fv.f) fv.v (join (st.headNote !! fv.f.headIdx)) fv.f
