@@ -2,8 +2,8 @@
 # every page stale until `make` rebuilds them all.
 PAGES = Odonus:odonus Melichthys:melichthys Vetula:vetula Balistes:balistes Selene:selene Dashboard:dashboard Conspicillum:conspicillum
 
-.PHONY: bundles
-bundles:
+.PHONY: bundles gpl-free
+bundles: gpl-free
 	@touch .bundle-start
 	spago build
 	@for p in $(PAGES); do \
@@ -32,7 +32,7 @@ STATIC = Vetula:vetula Odonus:odonus Melichthys:melichthys
 .PHONY: static static-apps static-apex
 static: static-apps static-apex
 
-static-apps:
+static-apps: gpl-free
 	spago build
 	@for p in $(STATIC); do \
 	  m=$${p%%:*}; f=$${p##*:}; d=$(SITES)/triggerfish-$$f; \
@@ -55,3 +55,11 @@ static-apex:
 	  cp public/img/verrill-architeuthis-1882.webp public/img/CREDITS.md $$a/img/; \
 	  cp public/favicon.svg $$a/; \
 	  echo "✓ $$a/gazette.html"
+
+# Triggerfish is MIT and must not compile in Littorina, Tidal's engine, which
+# is GPL (docs/kb/plans/gpl-boundary-review.md). Every Tidal evaluation is the
+# rig's (Architeuthis). This refuses a build that brings it back.
+gpl-free:
+	@if grep -n 'littorina' spago.yaml; then echo "✗ GPL: spago.yaml names littorina"; exit 1; fi
+	@if grep -rnE '^import (Tidal|Haskell)\.' src test; then echo "✗ GPL: Littorina's modules imported above"; exit 1; fi
+	@echo "✓ no Littorina"

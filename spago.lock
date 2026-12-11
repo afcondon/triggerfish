@@ -35,7 +35,6 @@
             "integers",
             "js-timers",
             "lists",
-            "littorina",
             "maybe",
             "newtype",
             "now",
@@ -752,9 +751,6 @@
       },
       "hylograph-layout": {
         "path": "../../../purescript-hylograph-libs/purescript-hylograph-layout"
-      },
-      "littorina": {
-        "path": "../../littorina/core"
       },
       "rebus": "0.1.0",
       "reef": {
@@ -1694,32 +1690,6 @@
         "tailrec",
         "tuples",
         "unfoldable"
-      ]
-    },
-    "littorina": {
-      "type": "local",
-      "path": "../../littorina/core",
-      "dependencies": [
-        "arrays",
-        "console",
-        "control",
-        "effect",
-        "either",
-        "enums",
-        "exceptions",
-        "foldable-traversable",
-        "integers",
-        "js-bigints",
-        "lists",
-        "maybe",
-        "newtype",
-        "numbers",
-        "ordered-collections",
-        "partial",
-        "prelude",
-        "strings",
-        "tuples",
-        "unicode"
       ]
     },
     "maybe": {

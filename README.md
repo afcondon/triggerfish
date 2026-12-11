@@ -55,5 +55,6 @@ machine's page (`odonus.html`, `vetula.html`, ...) or `dashboard.html`.
 
 ## Licence
 
-GPL-3.0-or-later, because Triggerfish compiles in Littorina, which is GPL as
-Tidal is. See `LICENSE-NOTICE.md`.
+MIT. Triggerfish does not compile in Littorina (Tidal's engine, GPL as Tidal
+is): Tidal patterns are evaluated on the rig, by Architeuthis. Versions from
+2026-10-08 until the change were GPL-3.0-or-later. See `LICENSE-NOTICE.md`.

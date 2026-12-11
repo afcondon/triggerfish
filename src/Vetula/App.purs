@@ -86,21 +86,14 @@ import Vetula.Store as Store
 import Triggerfish.Amphora as Amphora
 import Triggerfish.Library as Library
 import Simple.JSON (readJSON, writeJSON)
-import Reef.Vetula.Perf (VChord, VVoice, VDest(..), VRenderer(..), PerfClock, cursorAtClock, renderAlphaBlockMidiAt, renderAlphaClockMidiAt, wrapAt) as RV
+import Reef.Vetula.Perf (VChord, VVoice, VDest(..), VRenderer(..), PerfClock, clockOfDurs, cursorAtClock, renderAlphaBlockMidiAt) as RV
 import Reef.Vetula.Articulate (VArticulator(..), articulate) as RA
 import Reef.Route (printKey) as Route
 import Reef.Route as HarmonyRoute
-import Vetula.Playhead (clockFor, defaultPattern, noteClock)
-import Vetula.Realise (fromChords)
 import Vetula.Perform.Types (ArpDir(..), ChannelMode(..), Layer, PerfFx(..), PerfSel(..), PerfTerm(..), PhraseAttach, VoiceShape(..), When(..), arpOrder, defaultVelocity, mkLayer, parseVoiceShape, termConducts, termRigOnly, velocityOf)
 import Triggerfish.PatternArg (PatternArg, argSrc)
-import Tidal.Pattern.Core (compress, stack, fast, slow, every, whenCycle)
-import Vetula.Pattern (arpIndexed, arpRate, cycleRand, withSampledArg)
-import Tidal.Pattern.Mini (parseMiniPattern)
-import Tidal.Pattern.Types (Arc(..), eventPart, eventValue, eventWhole, isDigital, mkArc, mkState, query)
-import Tidal.Pattern.Types (Pattern, Event) as PT
-import Haskell.Rational as Rat
-import Haskell.Rational ((%))
+import Vetula.Plain (Plain)
+import Vetula.Plain as Plain
 import Triggerfish.Clips (MidiClip, NoteEvent, headCount)
 import Triggerfish.Clips.Kept as ClipsKept
 import Triggerfish.Clips.Store as ClipStore
@@ -375,21 +368,12 @@ type Voice =
                             -- default channel). The Tidal page binds each name to a channel.
   , dest :: VoiceDest        -- MIDI out, or a block chord-conductor for Odonus
   , renderer :: Renderer
-  , pattern :: String       -- the LIVE-CODED read-head: a Tidal mini-notation pattern of
-                            -- chord indices ("0 1 2 3", "[0 1 2 3]/4", "0(3,8)"). Non-empty
-                            -- overrides `durs` (Vetula.Playhead.clockFor); 1 cycle = 1 bar.
-  , patternDraft :: String  -- the uncommitted edit buffer; `commit` copies it into `pattern`
-                            -- atomically (never debounced), so one edit lands as one change.
-  , notePattern :: String   -- Axis-B: a note-index pattern that sequences the CURRENT chord's
-                            -- notes ("0 1 2 3" arp, "3" top voice, "[0 1 2 3]*4" fast). Empty
-                            -- = use the block/arp/strum renderer instead.
-  , notePatternDraft :: String
   , articulator :: RA.VArticulator  -- Axis-B alphabet: how the note-pattern's numbers are
                             -- read — `block` (the chord's own notes) or `voice-led` (a
                             -- smooth line carried through the loop, stable voice roles).
-  , durs :: Array Int       -- LEGACY bars-per-chord dwell (one per progression chord; 0 =
-                            -- skip). Used when `pattern` is empty, and still the rig-push
-                            -- shape until the rig learns patterns (#77).
+  , durs :: Array Int       -- bars-per-chord dwell, one per progression chord (0 = skip).
+                            -- The voice's clock. (Its live-coded Tidal read-head went
+                            -- with Littorina, 2026-12-11: Tidal is rig-only.)
   , phase :: Int            -- pulse offset (the live-jump re-anchor), applied to either clock
   , cursor :: Int           -- the chord index it's currently on (derived, cached for display)
   , held :: Array Int       -- MIDI notes currently sounding (Strummed sustain / note-off on stop)
@@ -1431,20 +1415,16 @@ perfBoxOdoFeed st =
 -- | (2026-08-02): nothing consumed the feed until `harmonicContext` case 3 did
 -- | (2026-08-06), which is when it became visible. Fixed 2026-08-06.
 -- |
--- | A seq box's pattern cycles once per BAR — `PerfTick` schedules it on
--- | `tick.index mod 16 == 0` — so pulse p sits at cycle position p/16, and we ask
--- | for the one-pulse window there rather than the whole bar.
+-- | Pulse p sits at cycle position p / (the box's pulses per cycle): a beat for a
+-- | chord box, a bar for a phrase, as `PerfTick` schedules them.
 boxCurrentChord :: PerfBox -> Int -> Maybe (Array Int)
 boxCurrentChord box pulse =
-  let p = max 0 pulse
-      pos = p % pulsesPerBar
-      nxt = (p + 1) % pulsesPerBar
-  in eventValue <$> head (filter isDigital (query (boxPattern box) (mkState (mkArc pos nxt))))
+  Plain.soundingAt (toNumber (max 0 pulse) / toNumber (boxCyclePulses box)) (boxPlain box)
 
--- | Scheduler pulses in one bar: the 16th-note grid `PerfTick` runs on, and one
--- | full cycle of a box's mini-notation sequence.
-pulsesPerBar :: Int
-pulsesPerBar = 16
+-- | Scheduler pulses in one cycle of a box: a bar (16) for a phrase, a beat (4)
+-- | for a chord box.
+boxCyclePulses :: PerfBox -> Int
+boxCyclePulses box = if boxUsesSeq box then 16 else 4
 
 -- ---------------------------------------------------------------------------
 -- Seeding: lay a chord set out in a key, around a focus chord
@@ -3257,16 +3237,11 @@ handleActionCore = case _ of
 -- Performance — voices reading the loaded progression on their own clocks
 -- ---------------------------------------------------------------------------
 
--- | A fresh voice over an `n`-chord progression: an empty `pattern` (so it falls back
--- | to the uniform one-bar-per-chord `durs` — the old default clock exactly), nothing
--- | skipped. The user live-codes a pattern to change the read-head.
+-- | A fresh voice over an `n`-chord progression: one bar per chord, nothing skipped.
 defaultVoice :: Int -> Int -> Renderer -> Int -> Voice
 defaultVoice vid channel renderer n =
-  -- prefill the read-head with its REAL default pattern (one chord per bar) as concrete
-  -- editable text — WYSIWYG, so the field shows what's actually playing, not a look-alike
-  -- placeholder. `durs` stays as the equivalent legacy fallback / rig-push shape.
-  { id: vid, channel, name: "", dest: ToMidi, renderer, pattern: defaultPattern n, patternDraft: defaultPattern n
-  , notePattern: "", notePatternDraft: "", articulator: RA.ABlock, durs: replicate n 1, phase: 0, cursor: 0, held: [], muted: false }
+  { id: vid, channel, name: "", dest: ToMidi, renderer
+  , articulator: RA.ABlock, durs: replicate n 1, phase: 0, cursor: 0, held: [], muted: false }
 
 -- | The FOUR fixed lanes of the bottom voice bar: three MIDI voices (one per
 -- | renderer) + one Odonus conductor, ids 0..3, all muted so each is one toggle
@@ -3281,10 +3256,9 @@ canonicalVoices n =
   , (defaultVoice 3 0 Block n)    { dest = ToOdonus, muted = true }
   ]
 
--- | The clock a voice plays: its committed pattern if non-empty & parseable, else its
--- | legacy `durs`. The single frontend seam onto `Vetula.Playhead` / the reef realiser.
+-- | The clock a voice plays: its bars-per-chord `durs`, through the reef realiser.
 voiceClock :: Int -> Voice -> RV.PerfClock
-voiceClock n v = clockFor n { pattern: v.pattern, durs: v.durs }
+voiceClock n v = RV.clockOfDurs n v.durs
 
 -- | Bars-per-chord DERIVED from a clock (for the nav strip's dwell display): total
 -- | pulses landed on each chord index / 16. 0 = never visited. Works for pattern or durs.
@@ -3491,16 +3465,10 @@ stepVoice mout routing reefChords pulse pulseMs baseDelayMs rec v =
   let rv = toReefVoice routing v
       clock = voiceClock (length reefChords) v
       cur = fromMaybe v.cursor (RV.cursorAtClock clock v.phase pulse)
-      -- Axis B: a non-empty note pattern sequences the current chord's notes; otherwise
-      -- fall back to the voice's block / arp / strum renderer.
       -- The voice's articulator alphabet (block = the chord's own notes; voice-led = a
-      -- carried line, stable roles) feeds BOTH paths: the Axis-B note-pattern indexes it,
-      -- and the block/arp/strum renderer sounds it too (so a plain block or strum voice
-      -- honours the articulator — strum over voice-led notes is principled strum).
+      -- carried line, stable roles), sounded by its block / arp / strum renderer.
       alphabets = RA.articulate v.articulator reefChords
-      emit = case noteClock v.notePattern of
-        Just nc -> RV.renderAlphaClockMidiAt alphabets rv clock nc pulse
-        Nothing -> RV.renderAlphaBlockMidiAt alphabets rv clock pulse
+      emit = RV.renderAlphaBlockMidiAt alphabets rv clock pulse
   in case v.dest of
     ToOdonus -> pure v { cursor = cur }
     ToMidi -> do
@@ -3566,70 +3534,25 @@ auditionNotesNoLog notes = auditionStyled notes
 progGlyph :: String -> Glyph
 progGlyph = TGlyph.chordGlyph <<< parseProgression
 
--- | One function-stack layer as a `Pattern (Array Int)` endomorphism. Pitch-shapers
--- | `map` over each chord's notes; Tidal time combinators (`slow`/`fast`) are
--- | polymorphic in the value, so they compose with the pitch layers at the same type.
-applyFx :: PerfFx -> PT.Pattern (Array Int) -> PT.Pattern (Array Int)
+-- | One function-stack layer, played in the browser (`Vetula.Plain`). A verb's
+-- | argument is read as its literal text: a mini-notation argument is the rig's
+-- | to evaluate, and here it reads as the verb's default. The index-figure arp
+-- | (`ArpP`) is rig-only and plays the chord unchanged here.
+applyFx :: PerfFx -> Plain -> Plain
 applyFx = case _ of
-  -- value verbs sample their PatternArg per chord (`withSampledArg`): the arg is a
-  -- mini-notation, so `transpose "0 7 <5 3>"` shifts differently per chord and per
-  -- cycle. A literal (`transpose 7`) is the degenerate constant pattern. Invalid/empty
-  -- sampled atom → the verb's default (0 / Open / keep-1), Selene-lenient.
-  Transpose arg -> withSampledArg (\s -> map (_ + tokInt 0 s)) (argEval arg)
-  Octave arg -> withSampledArg (\s -> map (_ + 12 * tokInt 0 s)) (argEval arg)
-  Slow n -> slow (Rat.fromInt (max 1 n))
-  Fast n -> fast (Rat.fromInt (max 1 n))
-  Voice arg -> withSampledArg (\s -> revoice (voiceStrategy (shapeOf s))) (argEval arg)
-  Select (Low arg) -> withSampledArg (\s -> revoice (takeVoicing (TakeLow (selInt s)))) (argEval arg)
-  Select (High arg) -> withSampledArg (\s -> revoice (takeVoicing (TakeHigh (selInt s)))) (argEval arg)
-  -- arp IS a pattern transform: it explodes each chord into singleton-note events
-  -- spread across that chord's OWN whole (`arpeggiate`), so it composes with
-  -- slow/fast — `slow 8 # arp up 4` unfolds the arp over eight bars. Pre-`map` the
-  -- notes into the direction's order, then arpeggiate cycles through them.
-  Arpg dir rate -> arpRate rate <<< map (arpOrder dir)
-  -- the power arp: an explicit index figure over the chord (0 = lowest voice),
-  -- octave-wrapping past the top (`arpSelect`). The figure is a mini-notation, so
-  -- rests/subdivision/alternation/euclid all compose — and it stretches under slow
-  -- like everything else (`arpWith` keeps each figure-step's arc).
-  ArpP src -> arpIndexed arpSelect (idxPattern src)
-  -- strum stays a sink ornament (a fast ms onset stagger at the chord's onset — it
-  -- rolls a block chord, it doesn't stretch), so it's identity in the pattern.
+  Transpose arg -> Plain.mapNotes (map (_ + tokInt 0 (argSrc arg)))
+  Octave arg -> Plain.mapNotes (map (_ + 12 * tokInt 0 (argSrc arg)))
+  Slow n -> Plain.slow n
+  Fast n -> Plain.fast n
+  Voice arg -> Plain.mapNotes (revoice (voiceStrategy (shapeOf (argSrc arg))))
+  Select (Low arg) -> Plain.mapNotes (revoice (takeVoicing (TakeLow (selInt (argSrc arg)))))
+  Select (High arg) -> Plain.mapNotes (revoice (takeVoicing (TakeHigh (selInt (argSrc arg)))))
+  -- arp explodes each chord across its own span, so it stretches under slow
+  Arpg dir rate -> Plain.arp rate <<< Plain.mapNotes (arpOrder dir)
+  ArpP _ -> identity
+  -- strum and velocity change no note and no time: the scheduler reads them
   Strum _ -> identity
-  -- velocity changes no note and no time: the scheduler reads it per note
-  -- (`velocityAt`), as it reads strum.
   Velocity _ -> identity
-
--- | The index-figure of an `ArpP` layer as a `Pattern String` of positions. Lenient:
--- | an unparseable figure falls back to a steady root (`"0"`), Selene-style.
-idxPattern :: String -> PT.Pattern String
-idxPattern src = case parseMiniPattern src of
-  Right p -> p
-  Left _ -> pure "0"
-
--- | Select a note from a chord by a figure step: parse the token as an index into the
--- | chord's notes SORTED low→high (0 = lowest), wrapping up/down an octave past the
--- | ends (index `n` on an `n`-note chord = the root an octave up). A non-numeric token
--- | (or an empty chord) selects nothing — a rest.
-arpSelect :: Array Int -> String -> Maybe Int
-arpSelect ns tok = case fromString (trim tok) of
-  Nothing -> Nothing
-  Just idx ->
-    let sorted = sort ns
-        m = length sorted
-    in if m == 0 then Nothing
-       else
-         let i = ((idx `mod` m) + m) `mod` m   -- 0..m-1 (Euclidean, handles idx < 0)
-             oct = (idx - i) / m               -- floor division → octave displacement
-         in (\v -> v + 12 * oct) <$> index sorted i
-
--- | A verb argument as a `Pattern String`: its mini-notation source parsed, falling
--- | back to the raw source as a constant pattern when it won't parse (so a literal
--- | like `open` or `7`, and any typo, still samples to itself — the verb then
--- | interprets it and defaults if need be).
-argEval :: PatternArg -> PT.Pattern String
-argEval arg = case parseMiniPattern (argSrc arg) of
-  Right p -> p
-  Left _ -> pure (argSrc arg)
 
 -- | Interpret a sampled atom as a VoiceShape (default Open) / a Low-High count (1..6).
 shapeOf :: String -> VoiceShape
@@ -3651,17 +3574,18 @@ boxRealise = foldl pick RBlock <<< map _.fx
     Strum ms -> RStrum ms
     _ -> acc
 
--- | Apply a layer, gated by its `when` clause — `Always` runs it every cycle;
--- | `Every n` runs it only on cycles divisible by n (Tidal's `every`). Since arp/
--- | strum's `applyFx` is identity (they realise at the sink), gating them here is a
--- | harmless no-op — their `when` is currently ignored.
-applyLayer :: Layer -> PT.Pattern (Array Int) -> PT.Pattern (Array Int)
-applyLayer { fx, when: w } = case w of
-  Always -> applyFx fx
-  Every n -> every n (applyFx fx)
-  Prob p -> whenCycle (\c -> cycleRand c < p) (applyFx fx)   -- a P-fraction of cycles
-  AfterBar n -> whenCycle (\c -> c >= n) (applyFx fx)        -- only from bar n onward
-  Whenmod n r -> whenCycle (\c -> mod c n >= r) (applyFx fx) -- Tidal's whenmod n r
+-- | Apply a layer on the cycles its `when` clause picks.
+applyLayer :: Layer -> Plain -> Plain
+applyLayer { fx, when: w } = Plain.gate (whenHolds w) (applyFx fx)
+
+-- | Whether a `when` clause holds in cycle `c`.
+whenHolds :: When -> Int -> Boolean
+whenHolds w c = case w of
+  Always -> true
+  Every n -> mod c (max 1 n) == 0
+  Prob p -> Plain.cycleRand c < p
+  AfterBar n -> c >= n
+  Whenmod n r -> mod c (max 1 n) >= r
 
 -- | Run a Harmonia `Voicing -> Voicing` over one chord's notes. The notes are
 -- | sorted low→high first so the strategies and Low/High selectors read voices
@@ -3701,26 +3625,10 @@ tokInt def s = fromMaybe def (fromString (fromMaybe s (stripPrefix (Pattern "+")
 -- | The `Pattern (Array Int)` a Perform box realises this cycle: its saved sequence
 -- | as a looping chord pattern (one chord per beat-cycle), with the box's function
 -- | `stack` folded over it (first layer applied first / innermost).
--- | The text-hatch sequence, if the box has a parseable mini-notation over its
--- | token's chord indices: each index event becomes that chord (out-of-range → a
--- | rest), cycle = one bar. `Nothing` when the field is empty or won't parse (fall
--- | back to the default one-chord-per-beat `fromChords`).
-seqPattern :: Array (Array Int) -> String -> Maybe (PT.Pattern (Array Int))
-seqPattern chords txt
-  | trim txt == "" = Nothing
-  | otherwise = case parseMiniPattern txt of
-      Left _ -> Nothing
-      -- an index past the end wraps: a progression is a stream of itself
-      Right idxPat -> Just (map (\s -> fromMaybe [] (fromString (trim s) >>= RV.wrapAt chords)) idxPat)
-
--- | Whether a box plays on the BAR grid (a valid text-hatch sequence, or a phrase
--- | source — a phrase always spans one bar) rather than the default per-beat grid.
+-- | Whether a box plays on the BAR grid (a phrase source spans whole bars) rather
+-- | than the per-beat grid of a chord box. A text-hatch sequence is rig-only.
 boxUsesSeq :: PerfBox -> Boolean
-boxUsesSeq box = case box.phrase of
-  Just _ -> true
-  Nothing -> case box.seq of
-    Just s -> isJust (seqPattern (map _.notes s.events) box.seqText)
-    Nothing -> false
+boxUsesSeq box = isJust box.phrase
 
 -- | The PPQ grid a captured phrase is re-quantized onto within one cycle. 96 is
 -- | fine enough that onset nuance survives while positions stay exact rationals.
@@ -3744,23 +3652,11 @@ phraseBars c = case c.bpm of
 -- | drop out first. The box's transform stack then folds over this exactly as over a
 -- | chord progression, so transpose / voice / arp / slow all apply. Velocity/gate drop
 -- | at this seam (as they do for chord voices); Original channel mode is #27b-2.
--- | Build a `Pattern (Array Int)` from a set of note events over a clip of `len`
--- | micros, spread across `bars` cycles. Used both for the FLATTEN whole-clip pattern
--- | and, in ORIGINAL mode, per source head.
-phrasePatternFrom :: Number -> Int -> Array NoteEvent -> PT.Pattern (Array Int)
-phrasePatternFrom len bars evs =
-  let stepOf e = clamp 0 (phrasePpq - 1) (round (e.fireUnixMicros / max 1.0 len * toNumber phrasePpq))
-      grouped = foldl (\m e -> Map.insertWith (<>) (stepOf e) [ e.pitch ] m) Map.empty evs
-      steps = (Map.toUnfoldable grouped) :: Array (Tuple Int (Array Int))
-      slotEnd idx s = case steps !! (idx + 1) of
-        Just (Tuple s2 _) -> max (s + 1) s2   -- hold to the next onset (legato)
-        Nothing -> phrasePpq                   -- last chord holds to the cycle end
-      arcs = mapWithIndex
-        (\idx (Tuple s pitches) -> compress (s % phrasePpq) (slotEnd idx s % phrasePpq) (pure (nub pitches)))
-        steps
-  -- spread the one-cycle layout over the clip's true bar count, so it plays at the
-  -- captured speed (re-tempo'd to the current clock) and loops every `bars`.
-  in slow (Rat.fromInt bars) (stack arcs)
+-- | A set of note events over a clip of `len` micros, spread across `bars` cycles,
+-- | re-quantized to `phrasePpq` steps a cycle (so it re-tempos to the current
+-- | clock), simultaneous onsets grouped into a chord held to the next onset.
+phrasePlainFrom :: Number -> Int -> Array NoteEvent -> Plain
+phrasePlainFrom len bars evs = Plain.phrase phrasePpq len bars (map (\e -> { fireUnixMicros: e.fireUnixMicros, pitch: e.pitch }) evs)
 
 -- | The clip's events with muted source heads removed (a live performance control).
 phraseActiveEvents :: PhraseAttach -> Array NoteEvent
@@ -3770,20 +3666,18 @@ phraseActiveEvents ph = filter (\e -> not (elem e.headIdx ph.mutedHeads)) ph.cli
 phraseClipHeads :: PhraseAttach -> Array Int
 phraseClipHeads ph = sort (nub (map _.headIdx ph.clip.events))
 
--- | The FLATTEN-mode pattern: all sounding heads collapsed into one chord stream.
-phrasePattern :: PhraseAttach -> PT.Pattern (Array Int)
-phrasePattern ph = phrasePatternFrom ph.clip.lenMicros (phraseBars ph.clip) (phraseActiveEvents ph)
+-- | The FLATTEN-mode phrase: all sounding heads collapsed into one chord stream.
+phrasePlain :: PhraseAttach -> Plain
+phrasePlain ph = phrasePlainFrom ph.clip.lenMicros (phraseBars ph.clip) (phraseActiveEvents ph)
 
-boxPattern :: PerfBox -> PT.Pattern (Array Int)
-boxPattern box = foldl (\p lyr -> applyLayer lyr p) base box.stack
+-- | What a box plays in the browser: its phrase or its chords, one a cycle, with
+-- | its stack folded over (first layer innermost).
+boxPlain :: PerfBox -> Plain
+boxPlain box = foldl (\p lyr -> applyLayer lyr p) base box.stack
   where
   base = case box.phrase of
-    Just ph -> phrasePattern ph
-    Nothing -> case box.seq of
-      Nothing -> fromChords []
-      Just s ->
-        let chords = map _.notes s.events
-        in fromMaybe (fromChords chords) (seqPattern chords box.seqText)
+    Just ph -> phrasePlain ph
+    Nothing -> Plain.chords (maybe [] (map _.notes <<< _.events) box.seq)
 
 -- | Query a box's pattern over this cycle `c` and schedule every chord-event it
 -- | yields on the box's channel, positioned by the event's arc within the cycle.
@@ -3809,61 +3703,38 @@ scheduleBox out c cycleMs _beatMs baseDelayMs rec box =
     Just ph | ph.channelMode == Original ->
       for_ (phraseClipHeads ph) \h ->
         when (not (elem h ph.mutedHeads)) $
-          schedulePat out (Routing.odonusHeadChannel h) c cycleMs baseDelayMs RBlock (const defaultVelocity)
-            (phrasePatternFrom ph.clip.lenMicros (phraseBars ph.clip)
+          schedulePlain out (Routing.odonusHeadChannel h) c cycleMs baseDelayMs RBlock defaultVelocity
+            (phrasePlainFrom ph.clip.lenMicros (phraseBars ph.clip)
               (filter (\e -> e.headIdx == h) ph.clip.events)) rec
-    _ -> schedulePat out box.channel c cycleMs baseDelayMs (boxRealise box.stack) (velocityAt box.stack) (boxPattern box) rec
+    _ -> schedulePlain out box.channel c cycleMs baseDelayMs (boxRealise box.stack) (velocityAt box.stack c) (boxPlain box) rec
 
--- | How hard a note sounding over `whole` is struck: each `vel` layer whose
--- | `when` holds in the note's bar, sampled at the note, the last one winning;
--- | a rest in its pattern leaves the velocity as it was. As the rig reads it
--- | (`Tidal.Vetula.Card.velocityAt`).
-velocityAt :: Array Layer -> Arc -> Int
-velocityAt stack whole@(Arc w) = foldl pick defaultVelocity stack
+-- | How hard a box's notes are struck in cycle `c`: each `vel` layer whose `when`
+-- | holds, read as its literal value, the last one winning. A patterned velocity
+-- | is the rig's (`Tidal.Vetula.Card.velocityAt`); here it reads as unchanged.
+velocityAt :: Array Layer -> Int -> Int
+velocityAt stack c = foldl pick defaultVelocity stack
   where
-  bar = floor (Rat.toNumber w.start)
-  holds = case _ of
-    Always -> true
-    Every n -> mod bar (max 1 n) == 0
-    Prob p -> cycleRand bar < p
-    AfterBar n -> bar >= n
-    Whenmod n r -> mod bar (max 1 n) >= r
   pick was lyr = case lyr.fx of
-    Velocity arg | holds lyr.when -> case Array.head (query (argEval arg) (mkState whole)) of
-      Just ev -> velocityOf was (eventValue ev)
-      Nothing -> was
+    Velocity arg | whenHolds lyr.when c -> velocityOf was (argSrc arg)
     _ -> was
 
--- | Schedule one `Pattern (Array Int)` on one channel over cycle `c` — the shared core
--- | of `scheduleBox` (single channel = chord box / flattened phrase; per head = ORIGINAL
--- | phrase). Onset-guarded and realisation-aware exactly as before, plus a `rec` tap for
--- | the capture logbook (#28) alongside each emitted note.
-schedulePat :: Midi.MidiOut -> Int -> Int -> Number -> Number -> Realise -> (Arc -> Int) -> PT.Pattern (Array Int) -> (EmitRec -> Effect Unit) -> Effect Unit
-schedulePat out channel c cycleMs baseDelayMs realise velocityOn pat rec =
-  for_ (query pat (mkState (mkArc (Rat.fromInt c) (Rat.fromInt (c + 1))))) \ev ->
-    for_ (onsetWhole ev) \(Arc w) ->
-        let startMs = baseDelayMs + Rat.toNumber (w.start - Rat.fromInt c) * cycleMs
-            slotMs = max 20.0 (Rat.toNumber (w.stop - w.start) * cycleMs)
-            notes = eventValue ev
-            -- per-note onset step (ms): strum = a small fixed stagger; block = 0.
-            stepMs = case realise of
-              RStrum ms -> toNumber ms
-              RBlock -> 0.0
-            noteDur = max 20.0 (slotMs * 0.9)
-            velocity = velocityOn (Arc w)
-        in for_ (mapWithIndex Tuple notes) \(Tuple k note) -> do
-             let d = startMs + toNumber k * stepMs
-             Midi.scheduleNote out { channel, note, velocity, delayMs: d, durMs: noteDur }
-             rec { pitch: note, headIdx: channel, delayMs: d, vel: velocity, gateMs: noteDur }
-
--- | A digital event's whole, but ONLY when its onset falls in this query (whole start
--- | == part start). Analog events and mid-sustain continuation fragments give Nothing,
--- | so the scheduler strikes each event exactly once, on its onset.
-onsetWhole :: forall a. PT.Event a -> Maybe Arc
-onsetWhole ev = do
-  wa@(Arc w) <- eventWhole ev
-  let Arc p = eventPart ev
-  if w.start == p.start then Just wa else Nothing
+-- | Schedule the strikes that begin in cycle `c` on one channel, each placed by its
+-- | onset within the cycle, struck once (a chord held over cycles by `slow`
+-- | sounds on its onset only), with a `rec` tap for the capture logbook (#28).
+schedulePlain :: Midi.MidiOut -> Int -> Int -> Number -> Number -> Realise -> Int -> Plain -> (EmitRec -> Effect Unit) -> Effect Unit
+schedulePlain out channel c cycleMs baseDelayMs realise velocity plain rec =
+  for_ (Plain.onsetsIn c plain) \strike ->
+    let startMs = baseDelayMs + (strike.start - toNumber c) * cycleMs
+        slotMs = max 20.0 ((strike.stop - strike.start) * cycleMs)
+        -- per-note onset step (ms): strum = a small fixed stagger; block = 0.
+        stepMs = case realise of
+          RStrum ms -> toNumber ms
+          RBlock -> 0.0
+        noteDur = max 20.0 (slotMs * 0.9)
+    in for_ (mapWithIndex Tuple strike.notes) \(Tuple k note) -> do
+         let d = startMs + toNumber k * stepMs
+         Midi.scheduleNote out { channel, note, velocity, delayMs: d, durMs: noteDur }
+         rec { pitch: note, headIdx: channel, delayMs: d, vel: velocity, gateMs: noteDur }
 
 -- | A progression as a clip for Quadrat: one chord a beat (`chordMicros`),
 -- | named, its id from its rebus and the time.
@@ -6261,7 +6132,7 @@ waysOfPlaying =
           , { line: "# arpdown 8", says: "downward" }
           , { line: "# arpupdown 8", says: "up, then down" }
           , { line: "# strum 30", says: "strum it, 30 ms between notes" }
-          , { line: "# vel \"0.4 0.8 <1 0.5>\"", says: "how hard each note is struck, by pattern: 0 to 1" }
+          , { line: "# vel 0.6", says: "how hard each note is struck: 0 to 1 (a quoted pattern, on the rig)" }
           ] }
     , { title: "Its register and pace"
       , items:
