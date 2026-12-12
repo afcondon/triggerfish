@@ -66,7 +66,22 @@ newName f xs = fromMaybe base (find free ([ base ] <> map (\i -> base <> "-" <> 
   base = firmwareKey f
   free n = isNothing (Synth.find n xs)
 
-type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: i }
+-- | `onClose` is the sheet's "done", where it opens over something (the
+-- | routing grid); Cenote's chambers have nothing to close.
+type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: Maybe i }
+
+-- | The head of a sheet: whose it is, and, over the routing grid, a way into
+-- | its chamber in Cenote and the "done" that closes it.
+head :: forall w i. Callbacks i -> Maybe String -> String -> HH.HTML w i
+head cb chamber title =
+  HH.div [ cls "who" ]
+    ( [ HH.text title ]
+      <> case cb.onClose of
+           Just close ->
+             maybe [] (\n -> [ HH.a [ cls "to-cenote", HP.href ("cenote.html#" <> n), HP.title "shape this synth in Cenote, with room to play it" ] [ HH.text "open in Cenote \x2197" ] ]) chamber
+               <> [ HH.button [ cls "sheet-close", HE.onClick \_ -> close ] [ HH.text "done" ] ]
+           Nothing -> []
+    )
 
 -- | The sheet for one synth. A kit's shows one pad at a time: `pad` (from
 -- | 1), chosen with `onPad`.
@@ -89,10 +104,7 @@ kitSheet cb onPad pad panels s =
     keyOf n = maybe (laneNote (n - 1)) round (Object.lookup ("pad" <> show n <> ".key") s.patch)
   in
     HH.div [ cls "matrix-sheet geode-sheet" ]
-      [ HH.div [ cls "who" ]
-          [ HH.text (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> " ×16)")
-          , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
-          ]
+      [ head cb (Just s.name) (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> " ×16)")
       , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware <> ". A Balistes lane strikes the pad with its note; hats in one choke group cut each other.") ]
       , HH.div [ cls "geode-pads", HP.attr (HH.AttrName "role") "group", HP.attr (HH.AttrName "aria-label") "The kit's pads" ]
           ( range 1 16 <#> \n ->
@@ -118,10 +130,7 @@ synthSheet cb panels s =
     split = partition _.panel params
   in
     HH.div [ cls "matrix-sheet geode-sheet" ]
-      [ HH.div [ cls "who" ]
-          [ HH.text (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
-          , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
-          ]
+      [ head cb (Just s.name) (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
       , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware) ]
       , HH.div [ cls "geode-pool" ]
           [ HH.span [ cls "field" ] [ HH.text "voices" ]
@@ -188,10 +197,7 @@ readout p v = case p.kind of
 newSheet :: forall w i. Callbacks i -> Array Synth -> HH.HTML w i
 newSheet cb xs =
   HH.div [ cls "matrix-sheet geode-sheet" ]
-    [ HH.div [ cls "who" ]
-        [ HH.text "A new Geode synth"
-        , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
-        ]
+    [ head cb Nothing "A new Geode synth"
     , HH.p [ cls "matrix-hint" ] [ HH.text "A firmware, a patch and a pool of voices. It gets a column here, and is a browser voice." ]
     , HH.div [ cls "geode-new" ] (allFirmwares <#> \f ->
         HH.button [ HE.onClick \_ -> cb.onEdit (AddSynth f), HP.title (firmwareSummary f) ]

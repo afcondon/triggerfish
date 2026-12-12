@@ -1294,6 +1294,7 @@ topBar st =
             , tab (onChart FlowView.Storage) "#storage" "Storage" "What each part keeps, and how long it lasts, on the same skeleton as the X-ray."
             , tab st.matrix "#routing" "Routing" "Where each voice, lane and instrument plays."
             , tab st.mixerOpen "#geode" "Mixer" "The Geode synths' levels, sends and effects."
+            , HH.a [ cls "tab", HP.href "/cenote.html", HP.target "atlantis-cenote", HP.title "Cenote: shape the Geode synths' sounds, and play them" ] [ HH.text "Cenote" ]
             , HH.a [ cls "tab about", HP.href "/about.html", HP.target "atlantis-about" ] [ HH.text "About" ]
             ]
         , HH.span [ cls "spacer" ] []

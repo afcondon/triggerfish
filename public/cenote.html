@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cenote · Triggerfish</title>
+  <!-- Cenote, the cave of the Geode synths (src/Triggerfish/Cenote.purs).
+       Plan: docs/kb/plans/cenote.md. Served on the one origin with the
+       Dashboard and the machines, so it shares the synths, the routing table
+       and the mix they store. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&family=Syne:wght@800&family=Cormorant:ital,wght@1,700&family=Big+Shoulders+Stencil+Display:wght@800&family=Michroma&family=Instrument+Serif:ital@1&family=Major+Mono+Display&display=swap">
+  <link rel="stylesheet" href="halogen-widgets.css">
+  <style>
+    :root {
+      --ground: #f1f6f6; --plate: #ffffff; --ink: #0f2530; --muted: #54707a; --faint: #a9bcc1;
+      --rule: #cddbde; --reef: #0e5a73; --live: #2e9e6a; --alarm: #b3261e; --amber: #a87708;
+      /* Destination families: the routing ledger's marks and key. */
+      --f-midi: #13807b; --f-cv: #a8327a; --f-rample: #c05a12; --f-sample: #5a55b8; --f-continuo: #8a5a2b; --f-geode: #5f7a12;
+      --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --ground: #0a1a21; --plate: #10252e; --ink: #e2eef0; --muted: #8fa9b1; --faint: #4f6d77;
+        --rule: #22404b; --reef: #6cc3dc; --live: #4cc38a; --alarm: #f2837a; --amber: #e0b24a;
+        --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d; --f-geode: #b5cc5a;
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ground: #0a1a21; --plate: #10252e; --ink: #e2eef0; --muted: #8fa9b1; --faint: #4f6d77;
+      --rule: #22404b; --reef: #6cc3dc; --live: #4cc38a; --alarm: #f2837a; --amber: #e0b24a;
+      --f-midi: #4cc5bd; --f-cv: #e87bbd; --f-rample: #f0955a; --f-sample: #a9a4f2; --f-continuo: #d2a06d; --f-geode: #b5cc5a;
+    }
+    /* The library reads --hw-*; point them at this page's tokens, which carry
+       their own dark values. The :not() matches the specificity of the
+       library's own dark rule, so this, coming later, wins in both themes. */
+    :root:not([data-theme="-"]) {
+      --hw-ink: var(--ink); --hw-ink-soft: var(--muted); --hw-faint: var(--faint);
+      --hw-line: var(--rule); --hw-accent: var(--reef); --hw-danger: var(--alarm);
+      --hw-surface: var(--plate); --hw-mono: var(--mono); --hw-font: var(--display);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.5 var(--display); }
+    button { font: inherit; }
+    .seg { display: inline-flex; border: 1px solid var(--ink); }
+    .seg button { font: 600 11px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; padding: 8px 14px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+    .seg button.on { background: var(--ink); color: var(--plate); }
+    .geode-pool { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 10px; }
+    .geode-pool .remove { margin-left: auto; }
+    .geode-patch { border-collapse: collapse; font-size: 12px; }
+    .geode-patch th { text-align: left; font-weight: 500; padding: 2px 12px 2px 0; }
+    .geode-patch td { padding: 2px 8px 2px 0; }
+    .geode-patch td.val { font: 400 11px var(--mono); min-width: 7em; }
+    .geode-patch tr.unset th, .geode-patch tr.unset td.val { color: var(--muted); }
+    .geode-patch .clear { border: none; background: none; color: var(--muted); cursor: pointer; }
+    .geode-patch .clear:disabled { visibility: hidden; }
+    .geode-beyond { margin-top: 8px; }
+    .geode-beyond summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+    .geode-new { display: flex; flex-wrap: wrap; gap: 8px; }
+    .matrix-hint { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; max-width: 52ch; }
+    .matrix-sheet .who { font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .geode-pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 8px 0 10px; }
+    .geode-pads button { font: 600 11px var(--mono); padding: 5px 0; border: 1px solid var(--faint); background: var(--plate); color: var(--ink); cursor: pointer; }
+    .geode-pads button.on { background: var(--ink); color: var(--plate); border-color: var(--ink); }
+    .geode-patch.kit-wide { margin-top: 6px; border-top: 1px solid var(--faint); }
+    /* the sheet inside a chamber is the chamber's body, not a sheet over a grid */
+    .chamber .matrix-sheet { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 12px; }
+    .chamber .matrix-sheet .who { font: 800 26px/1.1 var(--display); letter-spacing: -.01em; margin-bottom: 8px; }
+
+    /* ── the page ─────────────────────────────────────────────────────── */
+    .cenote { display: flex; flex-direction: column; height: 100vh; }
+    .top { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; padding: 12px 24px; border-bottom: 1px solid var(--ink); background: var(--plate); }
+    .top .brand { font: 800 15px var(--display); color: var(--ink); text-decoration: none; }
+    .top h1 { margin: 0; font: 700 11px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--reef); }
+    .top .spacer { flex: 1; }
+    .jump { display: flex; flex-wrap: wrap; gap: 4px; }
+    .jump button, .gate button, .octave button, .voices button, .keys button {
+      border: 1px solid var(--rule); background: var(--plate); color: var(--ink); cursor: pointer; padding: 4px 10px; font: 500 12px var(--mono); }
+    .jump button.on, .gate button.on, .voices button.on { background: var(--ink); color: var(--plate); border-color: var(--ink); }
+    .gate, .octave { display: flex; align-items: center; gap: 4px; }
+    .field { font: 700 10px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+    .octave .val { font: 500 12px var(--mono); min-width: 2.5em; text-align: center; }
+
+    /* the cave: chambers side by side, each nearly a window wide */
+    .cave { flex: 1; display: flex; gap: 24px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; padding: 20px 24px; }
+    .chamber { flex: 0 0 calc(100vw - 96px); max-width: 1100px; scroll-snap-align: start; overflow-y: auto;
+      background: var(--plate); border: 1px solid var(--rule); padding: 18px 22px 28px; }
+    .chamber.current { border-color: var(--reef); box-shadow: 0 0 0 1px var(--reef); }
+    .chamber.new { flex-basis: 420px; }
+    .voices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .voices button { padding: 3px 8px; font-size: 11px; }
+
+    /* two octaves to click, or a kit's pads */
+    .keys { display: flex; margin: 14px 0 4px; height: 64px; user-select: none; }
+    .keys button { flex: 1; padding: 0 0 4px; display: flex; align-items: flex-end; justify-content: center; font-size: 10px; color: var(--muted); }
+    .keys button.black { background: var(--ink); color: var(--plate); flex: .8; height: 62%; margin: 0 -1px; z-index: 1; border-color: var(--ink); }
+    .keys button:active { background: var(--reef); color: var(--plate); }
+    .keys.pads-keys { height: auto; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+    .keys.pads-keys button { padding: 10px 0; justify-content: center; align-items: center; font: 600 11px var(--mono); color: var(--ink); }
+  </style>
+</head>
+<body>
+  <script src="cenote.js?v=dev"></script>
+</body>
+</html>
