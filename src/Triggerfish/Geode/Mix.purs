@@ -1,5 +1,5 @@
--- | **The Geode synths' mix**: a level and a mute per synth, a master level,
--- | and a limiter before the speakers.
+-- | **The Geode synths' mix**: a level and a mute per synth, its sends to two
+-- | effects, their returns, a master level, and a limiter before the speakers.
 -- |
 -- | Every module of a synth sounds into that synth's bus; the buses sum into
 -- | the master, which goes through the limiter to the speakers. Without them
@@ -12,6 +12,18 @@
 -- | four-voice synths struck hard at once summed to +13.9 dBFS before the mix
 -- | existed (measured 2026-12-11). The level the mixer shows is on top of both.
 -- |
+-- | ## Sends and returns
+-- |
+-- | Two send buses, a reverb and a delay (AC, 2026-12-12: mono sends, stereo
+-- | returns). Each synth sends to each, post-fader, so its fader and mute
+-- | carry its sends with it. A bus sums its sends to mono and feeds its effect,
+-- | which returns wet only, in stereo, through the return's level into the
+-- | master. The effect is either the browser's own node (a convolver on a
+-- | decaying-noise impulse; a delay line with feedback through a low-pass) or
+-- | the Geode firmware built for that bus, Halite (Beads' reverb) or Magnetite
+-- | (our tape delay), loaded from geode-web. They swap at the same place in
+-- | the graph (geode-web's INTERFACE.md, "Effects: sends and returns").
+-- |
 -- | The limiter is a compressor (−6 dB, 20:1, 1 ms) and a tanh soft clip after
 -- | it, since the browser's compressor lets a transient through.
 -- |
@@ -22,8 +34,19 @@
 -- | BroadcastChannel, and the mixer shows them.
 module Triggerfish.Geode.Mix
   ( Strip
+  , Sends
+  , Send(..)
+  , Engine(..)
+  , Return
   , Mix
   , MixEdit(..)
+  , allSends
+  , sendKey
+  , sendLabel
+  , geodeFirmware
+  , returnOf
+  , sendOf
+  , defaultReturn
   , Master
   , Bus
   , MeterFrame
@@ -33,12 +56,18 @@ module Triggerfish.Geode.Mix
   , strip
   , applyEdit
   , busGain
+  , sendGain
+  , returnGain
   , masterGain
   , newMaster
   , setLimiter
   , setMasterGain
   , bus
   , setBusGain
+  , setSendGain
+  , setReturnGain
+  , attachEffect
+  , useEffect
   , connect
   , startMeters
   , onMeters
@@ -57,14 +86,61 @@ import Foreign.Object (Object)
 import Foreign.Object as Object
 import Geode.Audio (AudioContext, Instrument)
 
--- | One synth's place in the mix. 0 dB is the synth as the pool trim leaves it.
-type Strip = { levelDb :: Number, mute :: Boolean }
+-- | The two send buses.
+data Send = Reverb | Delay
 
-type Mix = { masterDb :: Number, limiter :: Boolean, strips :: Object Strip }
+derive instance Eq Send
+
+allSends :: Array Send
+allSends = [ Reverb, Delay ]
+
+-- | Its name in the store and in the graph.
+sendKey :: Send -> String
+sendKey = case _ of
+  Reverb -> "reverb"
+  Delay -> "delay"
+
+sendLabel :: Send -> String
+sendLabel = case _ of
+  Reverb -> "reverb"
+  Delay -> "delay"
+
+-- | A return's effect: the browser's own node, or the Geode firmware built
+-- | for its bus.
+data Engine = Plain | Geode
+
+derive instance Eq Engine
+
+-- | The Geode firmware a bus takes, by its name in `firmwares.js`.
+geodeFirmware :: Send -> String
+geodeFirmware = case _ of
+  Reverb -> "halite"
+  Delay -> "magnetite"
+
+-- | A synth's send to each bus, in dB; at `minDb` the send is off.
+type Sends = { reverb :: Number, delay :: Number }
+
+-- | One synth's place in the mix. 0 dB is the synth as the pool trim leaves it.
+type Strip = { levelDb :: Number, mute :: Boolean, sends :: Sends }
+
+-- | A bus's return into the master.
+type Return = { levelDb :: Number, mute :: Boolean, engine :: Engine }
+
+type Mix =
+  { masterDb :: Number
+  , limiter :: Boolean
+  , strips :: Object Strip
+  , reverb :: Return
+  , delay :: Return
+  }
 
 data MixEdit
   = SetLevel String Number
   | ToggleMute String
+  | SetSend String Send Number
+  | SetReturn Send Number
+  | ToggleReturnMute Send
+  | SetEngine Send Engine
   | SetMaster Number
   | ToggleLimiter
 
@@ -75,31 +151,71 @@ minDb = -40.0
 maxDb :: Number
 maxDb = 6.0
 
-foreign import loadImpl :: Effect Mix
-foreign import saveImpl :: Mix -> Effect Unit
+-- | A return as the store keeps it: the engine as a flag.
+type StoredReturn = { levelDb :: Number, mute :: Boolean, geode :: Boolean }
 
--- | The mix as stored; nothing stored is every synth at 0 dB, unmuted, the
--- | master at 0 dB and the limiter on.
+type Stored =
+  { masterDb :: Number
+  , limiter :: Boolean
+  , strips :: Object Strip
+  , reverb :: StoredReturn
+  , delay :: StoredReturn
+  }
+
+foreign import loadImpl :: Number -> Effect Stored
+foreign import saveImpl :: Stored -> Effect Unit
+
+-- | The mix as stored; nothing stored is every synth at 0 dB, unmuted, its
+-- | sends off, both returns at 0 dB on their Geode effects, the master at
+-- | 0 dB and the limiter on.
 load :: Effect Mix
-load = loadImpl
+load = loadImpl minDb <#> \st -> st { reverb = fromStored st.reverb, delay = fromStored st.delay }
+  where
+  fromStored rt = { levelDb: rt.levelDb, mute: rt.mute, engine: if rt.geode then Geode else Plain }
 
 save :: Mix -> Effect Unit
-save = saveImpl
+save mix = saveImpl (mix { reverb = toStored mix.reverb, delay = toStored mix.delay })
+  where
+  toStored rt = { levelDb: rt.levelDb, mute: rt.mute, geode: rt.engine == Geode }
 
 -- | Call when another page changes the mix.
 foreign import onChange :: Effect Unit -> Effect Unit
 
 strip :: String -> Mix -> Strip
-strip name mix = fromMaybe { levelDb: 0.0, mute: false } (Object.lookup name mix.strips)
+strip name mix = fromMaybe { levelDb: 0.0, mute: false, sends: { reverb: minDb, delay: minDb } } (Object.lookup name mix.strips)
+
+-- | A return as nothing stored leaves it: 0 dB, its Geode effect.
+defaultReturn :: Return
+defaultReturn = { levelDb: 0.0, mute: false, engine: Geode }
+
+returnOf :: Send -> Mix -> Return
+returnOf = case _ of
+  Reverb -> _.reverb
+  Delay -> _.delay
+
+sendOf :: Send -> Strip -> Number
+sendOf = case _ of
+  Reverb -> _.sends.reverb
+  Delay -> _.sends.delay
 
 applyEdit :: MixEdit -> Mix -> Mix
 applyEdit e mix = case e of
   SetLevel name db -> withStrip name _ { levelDb = clamp minDb maxDb db }
   ToggleMute name -> withStrip name \s -> s { mute = not s.mute }
+  SetSend name send db -> withStrip name \s -> s { sends = setSend send (clamp minDb 0.0 db) s.sends }
+  SetReturn send db -> withReturn send _ { levelDb = clamp minDb maxDb db }
+  ToggleReturnMute send -> withReturn send \rt -> rt { mute = not rt.mute }
+  SetEngine send engine -> withReturn send _ { engine = engine }
   SetMaster db -> mix { masterDb = clamp minDb maxDb db }
   ToggleLimiter -> mix { limiter = not mix.limiter }
   where
   withStrip name f = mix { strips = Object.insert name (f (strip name mix)) mix.strips }
+  withReturn = case _ of
+    Reverb -> \f -> mix { reverb = f mix.reverb }
+    Delay -> \f -> mix { delay = f mix.delay }
+  setSend = case _ of
+    Reverb -> \db ss -> ss { reverb = db }
+    Delay -> \db ss -> ss { delay = db }
 
 gainOfDb :: Number -> Number
 gainOfDb db = pow 10.0 (db / 20.0)
@@ -117,6 +233,18 @@ busGain mix s =
 headroomDb :: Number
 headroomDb = -12.0
 
+-- | A synth's send to a bus, taken after its fader: off at `minDb`.
+sendGain :: Mix -> String -> Send -> Number
+sendGain mix name send =
+  let db = sendOf send (strip name mix)
+  in if db <= minDb then 0.0 else gainOfDb db
+
+-- | A bus's return into the master.
+returnGain :: Mix -> Send -> Number
+returnGain mix send =
+  let rt = returnOf send mix
+  in if rt.mute then 0.0 else gainOfDb rt.levelDb
+
 masterGain :: Mix -> Number
 masterGain mix = gainOfDb mix.masterDb
 
@@ -133,6 +261,10 @@ foreign import setLimiterImpl :: Master -> Boolean -> Effect Unit
 foreign import setMasterGainImpl :: Master -> Number -> Effect Unit
 foreign import busImpl :: Master -> String -> Effect Bus
 foreign import setBusGainImpl :: Master -> Bus -> Number -> Effect Unit
+foreign import setSendGainImpl :: Master -> Bus -> String -> Number -> Effect Unit
+foreign import setReturnGainImpl :: Master -> String -> Number -> Effect Unit
+foreign import attachEffectImpl :: forall p. Master -> String -> Instrument p -> Effect Unit
+foreign import useEffectImpl :: Master -> String -> Boolean -> Effect Boolean
 foreign import connectImpl :: forall p. Instrument p -> Bus -> Effect Unit
 foreign import startMetersImpl :: Master -> Effect Unit
 
@@ -153,6 +285,22 @@ bus = busImpl
 setBusGain :: Master -> Bus -> Number -> Effect Unit
 setBusGain = setBusGainImpl
 
+-- | A synth's send to a bus, from after its fader.
+setSendGain :: Master -> Bus -> Send -> Number -> Effect Unit
+setSendGain m b send = setSendGainImpl m b (sendKey send)
+
+setReturnGain :: Master -> Send -> Number -> Effect Unit
+setReturnGain m send = setReturnGainImpl m (sendKey send)
+
+-- | Give a bus its loaded Geode effect, to be used when its engine is Geode.
+attachEffect :: forall p. Master -> Send -> Instrument p -> Effect Unit
+attachEffect m send = attachEffectImpl m (sendKey send)
+
+-- | Put an engine's node on a bus, between its sends and its return. Geode
+-- | before its firmware is attached keeps the plain node, and answers false.
+useEffect :: Master -> Send -> Engine -> Effect Boolean
+useEffect m send engine = useEffectImpl m (sendKey send) (engine == Geode)
+
 -- | Sound a module into a bus (in place of `Geode.Audio.toSpeakers`).
 connect :: forall p. Instrument p -> Bus -> Effect Unit
 connect = connectImpl
@@ -163,11 +311,13 @@ startMeters = startMetersImpl
 
 -- ── the meters ──────────────────────────────────────────────────────────────
 
--- | One page's report: each synth's peak and the master's (linear, 1 = full
--- | scale), and how far the limiter is pulling down (dB, 0 or less).
+-- | One page's report: each synth's peak, each return's and the master's
+-- | (linear, 1 = full scale), and how far the limiter is pulling down (dB, 0
+-- | or less).
 type MeterFrame =
   { page :: String
   , synths :: Array { name :: String, peak :: Number }
+  , returns :: Array { name :: String, peak :: Number }
   , master :: Number
   , reduction :: Number
   }

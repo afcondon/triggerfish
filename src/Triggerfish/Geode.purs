@@ -51,7 +51,10 @@
 -- |
 -- | Every module sounds into its synth's bus, and the buses into this page's
 -- | master and limiter (`Triggerfish.Geode.Mix`), whose levels the Dashboard's
--- | mixer sets and whose meters it shows.
+-- | mixer sets and whose meters it shows. Each bus also sends to a reverb and a
+-- | delay. A return whose engine is Geode loads its firmware (Halite,
+-- | Magnetite) the first time the mix asks for it, and plays the browser's own
+-- | effect until that has loaded, or for good if it cannot.
 -- |
 -- | AudioWorklet runs only on a secure page: https, or http on localhost. On
 -- | `http://<host>:3023` from another machine the load fails, and the page
@@ -183,6 +186,8 @@ type Live =
 type State =
   { context :: Ref (Maybe AudioContext)
   , master :: Ref (Maybe Master)
+  -- the send buses whose Geode effect has been asked for, by key
+  , effects :: Ref (Array String)
   , synths :: Ref (Maybe (Array Synth))
   , live :: Ref (Map String Live)
   }
@@ -191,9 +196,10 @@ state :: State
 state = unsafePerformEffect ado
   context <- Ref.new Nothing
   master <- Ref.new Nothing
+  effects <- Ref.new []
   synths <- Ref.new Nothing
   live <- Ref.new Map.empty
-  in { context, master, synths, live }
+  in { context, master, effects, synths, live }
 
 -- | The shared context (48 kHz, as the firmwares' time constants require),
 -- | made on first use and resumed if the browser suspended it.
@@ -223,7 +229,8 @@ master = Ref.read state.master >>= case _ of
     Mix.onChange applyMix
     pure m
 
--- | Set the master and every sounding synth's bus from the stored mix.
+-- | Set the master, every sounding synth's bus and sends, and the returns
+-- | from the stored mix, and put each return's effect in place.
 applyMix :: Effect Unit
 applyMix = Ref.read state.master >>= traverse_ \m -> do
   mix <- Mix.load
@@ -233,6 +240,34 @@ applyMix = Ref.read state.master >>= traverse_ \m -> do
   for_ live \l -> do
     b <- Mix.bus m l.synth.name
     Mix.setBusGain m b (Mix.busGain mix { name: l.synth.name, voices: l.synth.voices })
+    for_ Mix.allSends \send -> Mix.setSendGain m b send (Mix.sendGain mix l.synth.name send)
+  for_ Mix.allSends \send -> do
+    Mix.setReturnGain m send (Mix.returnGain mix send)
+    let engine = (Mix.returnOf send mix).engine
+    inPlace <- Mix.useEffect m send engine
+    when (engine == Mix.Geode && not inPlace) (loadEffect m send)
+
+-- | Load a send bus's Geode effect, once, and put it in place when it comes.
+-- | If it cannot load, the bus keeps the browser's own effect.
+loadEffect :: Master -> Mix.Send -> Effect Unit
+loadEffect m send = do
+  let key = Mix.sendKey send
+  asked <- Ref.read state.effects
+  unless (key `elem` asked) do
+    Ref.write (Array.snoc asked key) state.effects
+    ctx <- context
+    launchAff_ do
+      result <- attempt case send of
+        Mix.Reverb -> attach ctx (Proxy :: Proxy (Named "halite"))
+        Mix.Delay -> attach ctx (Proxy :: Proxy (Named "magnetite"))
+      liftEffect case result of
+        Left err -> Console.warn ("Geode: could not load the " <> Mix.geodeFirmware send <> " effect; the " <> key <> " bus keeps the browser's own: " <> show err)
+        Right _ -> applyMix
+  where
+  attach :: forall f. IsSymbol f => AudioContext -> Proxy (Named f) -> Aff Unit
+  attach ctx p = do
+    i <- GA.load distribution ctx p
+    liftEffect (Mix.attachEffect m send i)
 
 -- | The synths as stored, read once and then kept; another tab's change
 -- | arrives through `Synth.onChange`.

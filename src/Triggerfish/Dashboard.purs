@@ -293,7 +293,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty }, meters: [], vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn, delay: Mix.defaultReturn }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render

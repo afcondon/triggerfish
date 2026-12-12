@@ -1,5 +1,7 @@
--- | **The Geode mixer**, a Dashboard modal: each synth's level, mute and meter,
--- | the master's level and the limiter, and how hard the limiter works.
+-- | **The Geode mixer**, a Dashboard modal: each synth's level, mute, sends and
+-- | meter; the reverb's and the delay's returns, each with its effect, Geode's
+-- | or the browser's own; the master's level and the limiter, and how hard the
+-- | limiter works.
 -- |
 -- | A modal for now (AC, 2026-12-11); its place in the end is a box in the
 -- | flow chart, clicked open.
@@ -25,7 +27,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode.Firmware (firmwareLabel)
-import Triggerfish.Geode.Mix (Mix, MeterFrame, MixEdit(..), dbOfGain, maxDb, minDb, strip)
+import Triggerfish.Geode.Mix (Engine(..), Mix, MeterFrame, MixEdit(..), Send(..), allSends, dbOfGain, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
 import Triggerfish.Geode.Synth (Synth)
 
 -- | A page's last meter frame, and when it came (ms).
@@ -54,10 +56,10 @@ view env =
             ]
         , HH.div [ cls "matrix-scroll" ]
             [ HH.p [ cls "matrix-hint" ]
-                [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), then the master and a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
+                [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), and its sends to the reverb and the delay, taken after its fader. Each effect hears its sends in mono and returns in stereo, wet only, into the master, then a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
             , HH.table [ cls "sheet" ]
-                [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) [ "synth", "level", "", "", "meter" ]) ]
-                , HH.tbody_ (map synthRow env.synths <> [ masterRow ])
+                [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) ([ "synth", "level", "", "" ] <> map (\b -> "→ " <> sendLabel b) allSends <> [ "meter" ])) ]
+                , HH.tbody_ (map synthRow env.synths <> map returnRow allSends <> [ masterRow ])
                 ]
             , HH.div [ cls "geode-pages" ] pages
             ]
@@ -65,28 +67,46 @@ view env =
     ]
   where
   fresh = Array.filter (\h -> env.now - h.at < 2000.0) env.heard
-  peakOf name = fromMaybe 0.0 (maximum (Array.concatMap (\h -> map _.peak (Array.filter (\x -> x.name == name) h.frame.synths)) fresh))
+  peakIn which name = fromMaybe 0.0 (maximum (Array.concatMap (\h -> map _.peak (Array.filter (\x -> x.name == name) (which h.frame))) fresh))
+  peakOf = peakIn _.synths
   synthRow s =
     let st = strip s.name env.mix
-    in HH.tr ([ cls (if st.mute then "muted" else "") ])
-         [ HH.th [ HP.title (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ] [ HH.text s.name ]
+    in HH.tr [ cls (if st.mute then "muted" else "") ]
+         ([ HH.th [ HP.title (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ] [ HH.text s.name ]
          , HH.td_ [ fader st.levelDb (env.onEdit <<< SetLevel s.name) ]
          , HH.td [ cls "db" ] [ HH.text (dbText st.levelDb) ]
          , HH.td_ [ HH.button [ cls (if st.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleMute s.name) ] [ HH.text (if st.mute then "muted" else "mute") ]
                   , HH.button [ HE.onClick \_ -> env.onEdit (SetLevel s.name 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
-         , HH.td_ [ meter (peakOf s.name) ]
+         ] <> map (sendCell s.name (\b -> sendOf b st)) allSends <> [ HH.td_ [ meter (peakOf s.name) ] ])
+  sendCell name level b =
+    let db = level b
+    in HH.td [ cls "send" ]
+         [ HH.input [ HP.type_ HP.InputRange, HP.min minDb, HP.max 0.0, HP.step (HP.Step 0.5), HP.value (show db)
+                    , HP.title (name <> " to the " <> sendLabel b <> ", after its fader: " <> sendText db)
+                    , HE.onValueInput \t -> env.onEdit (SetSend name b (fromMaybe db (Number.fromString t))) ]
+         , HH.span [ cls "db" ] [ HH.text (sendText db) ]
          ]
+  returnRow b =
+    let rt = returnOf b env.mix
+    in HH.tr [ cls ("return" <> if rt.mute then " muted" else "") ]
+         ([ HH.th [ HP.title ("the " <> sendLabel b <> "'s return into the master") ] [ HH.text (sendLabel b <> " return") ]
+          , HH.td_ [ fader rt.levelDb (env.onEdit <<< SetReturn b) ]
+          , HH.td [ cls "db" ] [ HH.text (dbText rt.levelDb) ]
+          , HH.td_ [ HH.button [ cls (if rt.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleReturnMute b) ] [ HH.text (if rt.mute then "muted" else "mute") ]
+                   , HH.button [ cls "engine", HE.onClick \_ -> env.onEdit (SetEngine b (if rt.engine == Geode then Plain else Geode))
+                               , HP.title (engineTitle b rt.engine) ]
+                       [ HH.text (engineLabel b rt.engine) ] ]
+          ] <> map (\_ -> HH.td_ []) allSends <> [ HH.td_ [ meter (peakIn _.returns (sendKey b)) ] ])
   masterRow =
     HH.tr [ cls "master" ]
-      [ HH.th_ [ HH.text "master" ]
+      ([ HH.th_ [ HH.text "master" ]
       , HH.td_ [ fader env.mix.masterDb (env.onEdit <<< SetMaster) ]
       , HH.td [ cls "db" ] [ HH.text (dbText env.mix.masterDb) ]
       , HH.td_ [ HH.button [ cls (if env.mix.limiter then "on" else ""), HE.onClick \_ -> env.onEdit ToggleLimiter
                            , HP.title "a limiter before the speakers (a fast compressor, then a soft clip): what was clipping is held down and rounded off instead" ]
                    [ HH.text (if env.mix.limiter then "limiter on" else "limiter off") ]
                , HH.button [ HE.onClick \_ -> env.onEdit (SetMaster 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
-      , HH.td_ [ meter (fromMaybe 0.0 (maximum (map _.frame.master fresh))) ]
-      ]
+      ] <> map (\_ -> HH.td_ []) allSends <> [ HH.td_ [ meter (fromMaybe 0.0 (maximum (map _.frame.master fresh))) ] ])
   pages
     | null fresh = [ HH.p [ cls "matrix-hint" ] [ HH.text "No page is sounding Geode just now." ] ]
     | otherwise = map pageLine fresh
@@ -97,6 +117,22 @@ view env =
   fader db change =
     HH.input [ HP.type_ HP.InputRange, HP.min minDb, HP.max maxDb, HP.step (HP.Step 0.5), HP.value (show db)
              , HP.title "level, in dB", HE.onValueInput \t -> change (fromMaybe db (Number.fromString t)) ]
+
+engineLabel :: Send -> Engine -> String
+engineLabel b = case _, b of
+  Geode, Reverb -> "Halite"
+  Geode, Delay -> "Magnetite"
+  Plain, _ -> "browser's own"
+
+engineTitle :: Send -> Engine -> String
+engineTitle b = case _, b of
+  Geode, Reverb -> "Halite, Beads' reverb, from geode-web. Click for the browser's own."
+  Geode, Delay -> "Magnetite, our tape delay, from geode-web. Click for the browser's own."
+  Plain, Reverb -> "The browser's convolver on 2.4 s of decaying noise. Click for Halite."
+  Plain, Delay -> "The browser's delay line: 375 ms, fed back through a low-pass. Click for Magnetite."
+
+sendText :: Number -> String
+sendText db = if db <= minDb then "off" else dbText db
 
 -- | A peak meter from −60 dBFS to 0, red at the top 1 dB.
 meter :: forall w i. Number -> HH.HTML w i
