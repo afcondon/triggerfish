@@ -89,6 +89,7 @@ import Triggerfish.Geode.Mixer as Mixer
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack as Rack
+import Triggerfish.Geode.Firmware (firmwareLabel)
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Routing.Store as RStore
@@ -284,6 +285,7 @@ data Action
   | LimulusEngineChanged String
   | RigRestart String
   | RigControl String String
+  | SynthsStored
   | RigGroup String
   | ConfirmDown Boolean
   | SetLens FlowView.Lens
@@ -330,6 +332,11 @@ handleAction = case _ of
     H.modify_ _ { rig = Just rig, freeTempo = free, tempo = free, freeT0 = t0 * 1000.0 }
     liftEffect $ Tempo.onChange (HS.notify listener TempoStored)
     liftEffect $ Mix.onChange (HS.notify listener MixStored)
+    -- the chart's Geode band: the synths and the mix, kept as other pages
+    -- change them
+    handleAction MixStored
+    handleAction SynthsStored
+    liftEffect $ Synth.onChange (HS.notify listener SynthsStored)
     void $ liftEffect $ Mix.onMeters (HS.notify listener <<< MeterIn)
     win <- liftEffect window
     void $ H.subscribe $ eventListener KET.keydown (Window.toEventTarget win) (map KeyDown <<< KE.fromEvent)
@@ -692,6 +699,9 @@ handleAction = case _ of
   MixStored -> do
     mix <- liftEffect Mix.load
     H.modify_ _ { mix = mix }
+  SynthsStored -> do
+    synths <- liftEffect Synth.load
+    H.modify_ _ { synths = synths }
   -- kept only while the mixer is open: a frame a tenth of a second would
   -- otherwise redraw the chart for nothing
   MeterIn f -> do
@@ -904,6 +914,16 @@ patchPair a b = case lineOf a, inputOf b, lineOf b, inputOf a of
 loopMachines :: Array String
 loopMachines = [ "odonus", "vetula" ]
 
+-- | The Geode band's inputs: this browser's synths, with their sends as
+-- | the stored mix has them.
+geodeBand :: State -> Flow.GeodeMix
+geodeBand st =
+  { synths: st.synths <#> \g ->
+      { name: g.name, firmware: firmwareLabel g.firmware, mute: (Mix.strip g.name st.mix).mute
+      , reverb: Mix.sendGain st.mix g.name Mix.Reverb, delay: Mix.sendGain st.mix g.name Mix.Delay }
+  , delayToReverb: Mix.delayToReverbGain st.mix
+  }
+
 flowChart :: forall m. State -> H.ComponentHTML Action () m
 flowChart st =
   HH.section [ cls "flow", HP.attr (AttrName "aria-label") "Where it all goes" ]
@@ -930,6 +950,7 @@ flowChart st =
                 , quantise
                 , rigOnly: filter rigOnly (map _.slot machines)
                 , polysignals: liveBanks st
+                , geode: geodeBand st
                 }
             )
         ]

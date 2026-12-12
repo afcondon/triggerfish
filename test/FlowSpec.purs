@@ -36,6 +36,7 @@ base =
   , quantise: []
   , rigOnly: []
   , polysignals: []
+  , geode: { synths: [], delayToReverb: 0.0 }
   }
 
 -- | Odonus on the IAC bus alone: the base case of the reveal.
@@ -254,6 +255,35 @@ runFlowTests = do
         && (find (\l -> l.from == "fh2" && l.to == "modular") sel.links <#> _.streams) == Just 1
         && (find (\l -> l.from == "d-es9") sel.links <#> _.wires) == Just [ "polyeuclid ×8" ]
         && all _.control (filter (\l -> l.to == "engine" || l.from == "engine") sel.links)
+    )
+  -- The Geode band (2026-12-12): Odonus on galena, which sends to the delay;
+  -- obsidian, muted and unfed, is not drawn; the delay feeds the reverb.
+  let
+    geodeSynth name mute reverb delay = { name, firmware: name, mute, reverb, delay }
+    band = flow base { machines = [ "odonus" ], table = []
+      , extras = [ { machine: "odonus", dest: DGeode { synth: "galena" }, via: Nothing } ]
+      , geode = { synths: [ geodeSynth "galena" false 0.0 0.5, geodeSynth "obsidian" true 1.0 1.0 ], delayToReverb: 0.25 } }
+    bandLink from to = find (\l -> l.from == from && l.to == to) band.links
+  check "a Geode synth is reached from the browser, and its sound runs through the band to your ears"
+    ( isJust (bandLink "browser" "g:galena")
+        && maybe false (\l -> l.signal == Audio && l.gain == 1.0) (bandLink "g:galena" "g:mix")
+        && (bandLink "g:galena" "g:delay" <#> _.gain) == Just 0.5
+        && isNothing (bandLink "g:galena" "g:reverb")
+        && (bandLink "g:delay" "g:reverb" <#> _.gain) == Just 0.25
+        && isJust (bandLink "g:delay" "g:mix") && isJust (bandLink "g:reverb" "g:mix") && isJust (bandLink "g:mix" "ears")
+        && isNothing (find (\l -> l.from == "g:obsidian" || l.to == "g:obsidian") band.links)
+    )
+  let bare = skeleton band
+  check "the X-ray draws every Geode synth, fed or not"
+    ( isJust (find (\nd -> nd.id == "g:obsidian") bare.nodes)
+        && isJust (find (\l -> l.bone && l.from == "browser" && l.to == "g:obsidian") bare.links)
+    )
+  let unsent = flow base { machines = [ "odonus" ], table = []
+        , extras = [ { machine: "odonus", dest: DGeode { synth: "galena" }, via: Nothing } ]
+        , geode = { synths: [ geodeSynth "galena" false 0.0 0.0 ], delayToReverb: 1.0 } }
+  check "with no send on, the band is the dry line alone: no effect is drawn"
+    ( isNothing (find (\l -> l.from == "g:delay" || l.from == "g:reverb") unsent.links)
+        && isJust (find (\l -> l.from == "g:galena" && l.to == "g:mix") unsent.links)
     )
   let selClosed = flow base { machines = [], table = [], polysignals = [ { socket: "fh2", bank: "main", family: "envelope", slots: 4 } ] }
   check "with Selene's page closed the rig keeps its banks: drawn from the engine"

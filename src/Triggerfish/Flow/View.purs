@@ -22,6 +22,7 @@ module Triggerfish.Flow.View
 import Prelude
 
 import Data.Array (filter, foldl, mapMaybe, nub, (!!))
+import Data.Set as Set
 import Data.Array as Array
 import Control.Alt ((<|>))
 import Data.Int (fromNumber, toNumber)
@@ -31,7 +32,7 @@ import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.Number as Number
 import Data.String (joinWith)
 import Data.Tuple (Tuple(..), snd)
-import Data.Number (abs)
+import Data.Number (abs, ln10, log)
 import Data.String as String
 import Data.Tuple.Nested ((/\))
 import Data.Number.Format (fixed, toStringWith)
@@ -45,7 +46,7 @@ import Web.UIEvent.MouseEvent as ME
 import Triggerfish.Bosun (Lamp(..))
 import Triggerfish.Flow.Order (orderOf, rankIn)
 import Triggerfish.Routing.Model (cardSource, sourceKey)
-import Triggerfish.Flow (Column(..), Flow, Lasts(..), Link, Signal(..), columnTitle, keeps, layerOf, loopOf, nodeRank, onTheBeat, signalLabel, skeleton, storeLink)
+import Triggerfish.Flow (Column(..), Flow, Lasts(..), Link, Signal(..), columnTitle, inBand, keeps, layerOf, loopOf, nodeRank, onTheBeat, signalLabel, skeleton, storeLink)
 
 -- | What the chart reports: a machine hovered (or left), and a machine picked.
 -- | `link`: a link clicked, with its machine and the node it runs into.
@@ -107,6 +108,13 @@ width = 1500.0
 -- | at half its machine's streams (at least one): wide enough to read as the
 -- | way in, grey so it does not read as notes (AC, 2026-10-03: pretty over
 -- | strict here). A recorded line is thin.
+-- | A Geode send's level as the ribbon's opacity: by its dB, from −40
+-- | (faint) to 0 (full). A muted synth's dry line, at 0, is fainter still.
+gainOpacity :: Number -> Number
+gainOpacity g
+  | g <= 0.0 = 0.12
+  | otherwise = 0.2 + 0.8 * max 0.0 (min 1.0 ((20.0 * log g / ln10 + 40.0) / 40.0))
+
 widthOf :: Link -> Number
 widthOf l
   | l.bone = 1.0
@@ -177,7 +185,7 @@ kindOf l
 hide :: Array String -> Flow -> Flow
 hide hidden f
   | Array.null hidden = f
-  | otherwise = { nodes: filter (\nd -> Array.elem nd.id ends) f.nodes, links }
+  | otherwise = { nodes: filter (\nd -> Array.elem nd.id ends) f.nodes, links, synths: f.synths }
   where
   links = filter (\l -> not (Array.elem (kindOf l) hidden)) f.links
   ends = nub (Array.concatMap (\l -> [ l.from, l.to ]) links)
@@ -188,16 +196,17 @@ chart on hot live = chartOf on hot live <<< (if live.lens /= Flowing then skelet
 chartOf :: forall w i. Handlers i -> Maybe String -> Live -> Flow -> HH.HTML w i
 chartOf on hot live f =
       svg "svg"
-        [ attr "viewBox" ("0 0 " <> n width <> " " <> n (max h (dockBottom + 10.0)))
+        [ attr "viewBox" ("0 0 " <> n width <> " " <> n (max (max h (dockBottom + 10.0)) (bandBottom + (if xray then 70.0 else 30.0))))
         , attr "class" ("flows" <> (if hot == Nothing then "" else " hovering") <> (if live.keyHot == Nothing then "" else " keying") <> (if Array.null live.playing then " resting" else "") <> (if xray then " xray" else "") <> (if store then " storage" else ""))
         , attr "style" ("--beat: " <> n (60.0 / max 20.0 live.tempo) <> "s")
         , attr "role" "img"
         , attr "aria-label" "Where each machine's output goes: through the browser or the rig, through interfaces and instruments, to your ears"
         ]
-        ( beatBand <> heads <> [ rule ] <> map link (filter (not <<< isQuant) laid.routes) <> map node laid.nodes <> openHeads <> beatMarks <> patchBay <> dock <> empty )
+        ( beatBand <> heads <> [ rule ] <> bandHead <> map link (filter (not <<< isQuant) laid.routes) <> map node laid.nodes <> openHeads <> beatMarks <> patchBay <> dock <> empty )
   where
   -- the X-ray and the storage lens share the skeleton and its layout
   xray = live.lens /= Flowing
+  bandBottom = foldl max 0.0 (map _.y1 laid.nodes)
   store = live.lens == Storage
   -- In Atlantis, Diaphus stands above the flow: the beat, broadcast to
   -- everything the rig times, rather than one more hop in it.
@@ -231,7 +240,26 @@ chartOf on hot live f =
     Nothing -> map (rankIn order) (ours sn)
   -- the columns after the engine follow their wiring (Flow.Order)
   order = orderOf f
-  laid = computeLayoutWithLanes wants
+  -- The Geode band, moved down as a block below everything else, so it reads
+  -- as a band rather than as the last node in each column. Its nodes move,
+  -- and so does every line's end at one of them.
+  laid = bandBelow raw
+  bandBelow l =
+    let
+      isBand sn = maybe false (inBand <<< _.id) (ours sn)
+      above = map _.y1 (filter (not <<< isBand) l.nodes) <> map _.y1 l.waypoints
+      bandTop = Array.head (Array.sort (map _.y0 (filter isBand l.nodes)))
+      dy = case bandTop, Array.last (Array.sort above) of
+        Just t, Just b -> max 0.0 (b + 56.0 - t)
+        _, _ -> 0.0
+      moved = Set.fromFoldable (map _.index (filter isBand l.nodes))
+      down sn = if isBand sn then sn { y0 = sn.y0 + dy, y1 = sn.y1 + dy } else sn
+      seg sg = sg { y0 = if Set.member sg.sourceIndex moved then sg.y0 + dy else sg.y0
+                  , y1 = if Set.member sg.targetIndex moved then sg.y1 + dy else sg.y1 }
+    in
+      if dy == 0.0 then l
+      else l { nodes = map down l.nodes, routes = map (\rt -> rt { segments = map seg rt.segments }) l.routes }
+  raw = computeLayoutWithLanes wants
     (map (\l -> { s: l.from, t: l.to, v: widthOf l }) f.links)
     (defaultSankeyConfig width h)
       { nodeWidth = 5.0
@@ -246,7 +274,28 @@ chartOf on hot live f =
   colHead c = do
     x <- if Just c == Array.head columns then Just 20.0 else
       Array.head (mapMaybe (\sn -> ours sn >>= \nd -> if nd.column == c then Just sn.x0 else Nothing) laid.nodes)
-    pure $ svg "text" [ attr "class" "colhead", attr "x" (n x), attr "y" (n (24.0 + band)) ] [ HH.text (columnTitle c) ]
+    pure $ svg "text" [ attr "class" "colhead", attr "x" (n x), attr "y" (n (24.0 + band)) ] [ HH.text (headOf c) ]
+  -- a column that holds only the Geode band is named for what it holds there
+  headOf c
+    | Array.all (inBand <<< _.id) (filter (\nd -> nd.column == c) f.nodes) = case c of
+        Engine -> "Geode"
+        RigOut -> "Delay"
+        Interface -> "Reverb"
+        Instrument -> "Mix"
+        _ -> columnTitle c
+    | otherwise = columnTitle c
+  -- The band's own label, over its first synth, and a faint rule across it:
+  -- what stands under it is in the browser, whatever the column heads say.
+  bandHead = case Array.head (Array.sortWith _.y0 (filter (\sn -> maybe false (inBand <<< _.id) (ours sn)) laid.nodes)) of
+    Just top | Array.any (\sn -> maybe false (\nd -> inBand nd.id && nd.column == Engine) (ours sn)) laid.nodes ->
+      let
+        y = top.y0 - 26.0
+        x0 = fromMaybe top.x0 (Array.head (Array.sort (mapMaybe (\sn -> ours sn >>= \nd -> if inBand nd.id then Just sn.x0 else Nothing) laid.nodes)))
+      in
+        [ svg "line" [ attr "class" "bandrule", attr "x1" (n (x0 - 8.0)), attr "x2" (n rightEdge), attr "y1" (n y), attr "y2" (n y) ] []
+        , label "bandhead" x0 (y - 5.0) "start" "Geode · in the browser"
+        ]
+    _ -> []
   rule = svg "line" [ attr "class" "colrule", attr "x1" "20", attr "x2" (n (width - 20.0)), attr "y1" (n (32.0 + band)), attr "y2" (n (32.0 + band)) ] []
 
   -- The lanternfish between broadcast arcs, and a gold mark pulsing on every
@@ -300,6 +349,7 @@ chartOf on hot live f =
       cls = maybe "" linkCls ours'
     in
       svg "path" ([ attr "class" ("link " <> cls), attr "d" (generateRoutePath (laid.nodes <> laid.waypoints) route) ]
+          <> maybe [] (\l -> if l.gain < 1.0 then [ attr "opacity" (n (gainOpacity l.gain)) ] else []) ours'
           -- a ribbon hovered lights its voice (a machine opened into its
           -- voices) or its machine, end to end
           <> maybe [] (\l -> [ HE.onClick \_ -> on.link l.machine l.to
@@ -909,6 +959,9 @@ chartOf on hot live f =
 
   -- The sample sets sound whenever anything does.
   sounding l = l.machine `Array.elem` live.playing || (l.machine == "sets" && not (Array.null live.playing))
+    || (l.machine == "geode" && geodePlays)
+  -- the band sounds while a machine playing now feeds one of its synths
+  geodePlays = Array.any (\l -> inBand l.to && l.machine `Array.elem` live.playing) f.links
 
 -- | The signals, as a key under the chart.
 -- | The key under the chart, and a filter: a kind clicked is hidden (or

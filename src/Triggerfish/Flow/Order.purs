@@ -32,7 +32,7 @@ import Data.Int (toNumber)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
 import Data.Tuple (Tuple(..), fst, snd)
-import Triggerfish.Flow (Column(..), Flow, Link, Node, nodeRank)
+import Triggerfish.Flow (Column(..), Flow, Link, Node, inBand, nodeRank)
 
 -- | Each node's place within its column, from 0 at the top.
 type Order = Map.Map String Int
@@ -45,6 +45,8 @@ wired = [ RigOut, Interface, Instrument ]
 -- | wired column, the fixed list elsewhere.
 rankIn :: Order -> Node -> Tuple Column (Tuple Int String)
 rankIn ord nd = case Map.lookup nd.id ord of
+  -- the Geode band keeps to the bottom, whatever its wiring
+  _ | inBand nd.id -> nodeRank nd
   Just i | nd.column `elem` wired -> Tuple nd.column (Tuple i nd.name)
   _ -> nodeRank nd
 

@@ -55,6 +55,10 @@ module Triggerfish.Flow
   , RigLoop
   , Quant
   , Polysignal
+  , GeodeSynth
+  , GeodeMix
+  , synthId
+  , inBand
   , flow
   , layerOf
   , onTheBeat
@@ -69,6 +73,8 @@ module Triggerfish.Flow
   ) where
 
 import Prelude
+
+import Control.Alt ((<|>))
 
 
 import Data.Array (all, catMaybes, concatMap, elem, filter, findIndex, foldl, length, mapMaybe, nub, nubByEq, null, sort, sortWith, uncons, (!!))
@@ -152,9 +158,35 @@ type Link =
   -- | into its voices: then each voice is its own ribbon from end to end, so
   -- | a hover can follow one voice to its instrument (AC, 2026-10-29, CR-23)
   , voice :: Maybe String
+  -- | how much of the signal goes this way, 0 to 1: a Geode send's level,
+  -- | drawn as the ribbon's opacity. 1 for every other line.
+  , gain :: Number
   }
 
-type Flow = { nodes :: Array Node, links :: Array Link }
+-- | `synths`: every Geode synth this browser has, so the X-ray can draw the
+-- | band whole, fed or not.
+type Flow = { nodes :: Array Node, links :: Array Link, synths :: Array GeodeSynth }
+
+-- | **The Geode band** (AC, 2026-12-12): the browser's own synths and effects,
+-- | drawn along the bottom of the chart as a chain, under the columns whose
+-- | room they borrow. The synths stand under Engine, the delay (Magnetite)
+-- | under Rig out, the reverb (Celestine) under Interface, and the page's
+-- | mix under Instrument; none of the rig's columns is on Geode's way, so
+-- | the band's labels, not the column heads, say what each is.
+-- |
+-- | A synth as the mix has it: its sends as gains, 0 to 1 (0 is off).
+type GeodeSynth = { name :: String, firmware :: String, mute :: Boolean, reverb :: Number, delay :: Number }
+
+-- | The band's inputs: every synth, and the delay's send into the reverb.
+type GeodeMix = { synths :: Array GeodeSynth, delayToReverb :: Number }
+
+-- | A Geode synth's node.
+synthId :: String -> String
+synthId name = "g:" <> name
+
+-- | Whether a node is in the Geode band.
+inBand :: String -> Boolean
+inBand id = isJust (stripPrefix (Pattern "g:") id)
 
 -- | What feeds one of a machine's harmony inputs (`routing/harmony`): today
 -- | Odonus's grid and out. `machine` when another machine feeds it (Vetula's
@@ -196,6 +228,7 @@ type Inputs =
   -- | what Selene has given the modular, as the rig keeps it: each bank runs
   -- | in its daemon (es9-daemon) or on the FH-2 itself, page or no page
   , polysignals :: Array Polysignal
+  , geode :: GeodeMix
   }
 
 -- | One Selene bank the modular is running: its socket ("es9" or "fh2"),
@@ -333,8 +366,9 @@ pathOf relays mode m via dest = case midiEnds dest of
     -- sends OSC to SuperDirt itself; the rig is not on the way.
     DSample _ | via == Just "ghci" ->
       Just [ hop "browser" "ghci" Http, hop "ghci" "d-dirt" Osc, hop "d-dirt" "ears" Audio ]
-    -- The page plays a Geode firmware itself, in either mode: no port, no rig.
-    DGeode _ -> Just [ hop "browser" "geode" Notes, hop "geode" "ears" Audio ]
+    -- The page plays a Geode synth itself, in either mode: no port, no rig.
+    -- Its sound goes on through the band (`bandLinks`), not per stream.
+    DGeode d -> Just [ hop "browser" (synthId d.synth) Notes ]
     DSample _ | atlantis ->
       Just [ ctl "browser" "engine" Socket, hop "engine" "d-dirt" Osc, hop "d-dirt" "ears" Audio ]
     DPoly _ | atlantis -> Just (toEs9 relay)
@@ -366,7 +400,7 @@ pathOf relays mode m via dest = case midiEnds dest of
 -- ---------------------------------------------------------------------------
 
 flow :: Inputs -> Flow
-flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks }
+flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks <> bandLinks, synths: inp.geode.synths }
   where
   pageOpen m = m `elem` inp.machines
   -- The rig's marks, while the rig is there to keep them.
@@ -463,7 +497,7 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks }
   sampleStreams = length sampleUsers
   setsLinks
     | sampleStreams > 0 =
-        [ { from: "sets", to: "d-dirt", signal: Samples, machine: "sets", streams: sampleStreams, broken: 0, wires: [], notes: [], waiting: if all _.needsRig sampleUsers then sampleStreams else 0, control: false, bone: false, voice: Nothing } ]
+        [ { from: "sets", to: "d-dirt", signal: Samples, machine: "sets", streams: sampleStreams, broken: 0, wires: [], notes: [], waiting: if all _.needsRig sampleUsers then sampleStreams else 0, control: false, bone: false, voice: Nothing, gain: 1.0 } ]
     | otherwise = []
 
   links = merge (concatMap (\s -> hopsOf s <#> \h -> { hop: h, machine: s.machine, voice: voiceOf s.unit, broken: s.brokenAt == Just h.to, detail: s.detail, notes: s.notes, waiting: s.needsRig }) streams) <> setsLinks
@@ -474,7 +508,7 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks }
     where
     add acc x = case findIndex (same x) acc of
       Just i -> fromMaybe acc (Array.modifyAt i (\l -> l { streams = l.streams + 1, broken = l.broken + fromBool x.broken, wires = nub (Array.snoc l.wires x.detail), notes = nub (l.notes <> x.notes), waiting = l.waiting + fromBool x.waiting }) acc)
-      Nothing -> Array.snoc acc { from: x.hop.from, to: x.hop.to, signal: x.hop.signal, machine: x.machine, streams: 1, broken: fromBool x.broken, wires: [ x.detail ], notes: x.notes, waiting: fromBool x.waiting, control: x.hop.control, bone: false, voice: x.voice }
+      Nothing -> Array.snoc acc { from: x.hop.from, to: x.hop.to, signal: x.hop.signal, machine: x.machine, streams: 1, broken: fromBool x.broken, wires: [ x.detail ], notes: x.notes, waiting: fromBool x.waiting, control: x.hop.control, bone: false, voice: x.voice, gain: 1.0 }
     same x l = l.from == x.hop.from && l.to == x.hop.to && l.signal == x.hop.signal && l.machine == x.machine && l.control == x.hop.control && l.voice == x.voice
     fromBool b = if b then 1 else 0
 
@@ -529,11 +563,34 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks }
     | otherwise = []
 
   plain from to signal machine control =
-    { from, to, signal, machine, streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control, bone: false, voice: Nothing }
+    { from, to, signal, machine, streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control, bone: false, voice: Nothing, gain: 1.0 }
 
-  ids = nub (concatMap (\l -> [ l.from, l.to ]) (links <> loopLinks <> quantLinks <> makesLinks))
+  -- The band, from the synths the streams reach: each one's dry line into
+  -- the mix and its sends, the delay into the reverb, the returns, and the
+  -- mix to your ears. A send at 0 is not drawn; one below full is fainter.
+  fed = inp.geode.synths # filter \g -> Array.any (\l -> l.to == synthId g.name) links
+  bandLinks = audio <> (if null audio then [] else [ band "g:mix" "ears" 1.0 "the page's mix, through its limiter" ])
+    where
+    audio = synthOut <> delayOut <> reverbOut
+    synthOut = fed # concatMap \g ->
+      [ band (synthId g.name) "g:mix" (if g.mute then 0.0 else 1.0) (if g.mute then "muted" else "dry") ]
+        <> sendTo g "g:delay" g.delay "send to the delay"
+        <> sendTo g "g:reverb" g.reverb "send to the reverb"
+    sendTo g to gain what = if gain <= 0.0 || g.mute then [] else [ band (synthId g.name) to gain what ]
+    into id = Array.any (\l -> l.to == id) synthOut
+    delayOut
+      | into "g:delay" =
+          [ band "g:delay" "g:mix" 1.0 "Magnetite's return" ]
+            <> (if inp.geode.delayToReverb > 0.0 then [ band "g:delay" "g:reverb" inp.geode.delayToReverb "the delay's echoes into the reverb" ] else [])
+      | otherwise = []
+    reverbOut
+      | into "g:reverb" || Array.any (\l -> l.to == "g:reverb") delayOut = [ band "g:reverb" "g:mix" 1.0 "Celestine's return" ]
+      | otherwise = []
+    band from to gain what = (plain from to Audio "geode" false) { gain = gain, wires = [ what ] }
+
+  ids = nub (concatMap (\l -> [ l.from, l.to ]) (links <> loopLinks <> quantLinks <> makesLinks <> bandLinks))
   units = nubByEq (\a b -> a.unit == b.unit) streams
-  nodes = sortWith nodeRank (catMaybes (map (nodeOf units inp.table inp.loops feeders links) ids))
+  nodes = sortWith nodeRank (catMaybes (map (\id -> nodeOf units inp.table inp.loops feeders links id <|> bandNode inp.geode.synths id) ids))
 
 -- | **The X-ray's skeleton**: the flow with the rig's wiring added, so every
 -- | daemon has its node, in its column, whether or not anything travels
@@ -541,14 +598,23 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks }
 -- | A bone is added only where no line of the flow already runs; the flow's
 -- | own nodes and lines are kept as they are.
 skeleton :: Flow -> Flow
-skeleton f = { nodes: f.nodes <> added, links: f.links <> bones }
+skeleton f = { nodes: f.nodes <> added, links: f.links <> bones, synths: f.synths }
   where
-  bones = mapMaybe bone wiring
+  bones = mapMaybe bone (wiring <> bandWiring)
   bone b
     | Array.any (\l -> l.from == b.from && l.to == b.to) f.links = Nothing
-    | otherwise = Just { from: b.from, to: b.to, signal: b.signal, machine: "rig", streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control: false, bone: true, voice: Nothing }
+    | otherwise = Just { from: b.from, to: b.to, signal: b.signal, machine: "rig", streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control: false, bone: true, voice: Nothing, gain: 1.0 }
   have = map _.id f.nodes
-  added = filter (\nd -> not (nd.id `elem` have) && Array.any (\b -> b.from == nd.id || b.to == nd.id) bones) fixed
+  added = filter (\nd -> not (nd.id `elem` have) && Array.any (\b -> b.from == nd.id || b.to == nd.id) bones)
+    (fixed <> mapMaybe (bandNode f.synths <<< synthId <<< _.name) f.synths)
+  -- the band whole: every synth from the browser into the mix, and the two
+  -- effects' returns
+  bandWiring
+    | null f.synths = []
+    | otherwise =
+        (f.synths # concatMap \g ->
+          [ { from: "browser", to: synthId g.name, signal: Notes }, { from: synthId g.name, to: "g:mix", signal: Audio } ])
+          <> [ { from: "g:delay", to: "g:mix", signal: Audio }, { from: "g:reverb", to: "g:mix", signal: Audio }, { from: "g:mix", to: "ears", signal: Audio } ]
   wiring =
     [ { from: "browser", to: "engine", signal: Socket }
     , { from: "browser", to: "foi", signal: Http }
@@ -641,7 +707,10 @@ fixed =
   , n "rample" Instrument "Rample" "four sample voices"
   -- an instrument, not a way out of the rig: it makes the sound itself
   , n "d-dirt" Instrument "SuperDirt" "plays samples"
-  , n "geode" Instrument "Geode" "firmwares, in the browser"
+  -- the Geode band, along the bottom (`GeodeMix`)
+  , n "g:delay" RigOut "Magnetite" "Geode's delay"
+  , n "g:reverb" Interface "Celestine" "Geode's reverb"
+  , n "g:mix" Instrument "Geode mix" "in the browser · limiter"
   , n "modular" Instrument "The modular" "CV and gates"
   , n "ears" Heard "Your ears" "headphones · monitors"
   ]
@@ -693,6 +762,14 @@ nodeOf units table loops feeders links id = case Array.find (\x -> x.id == id) f
       Just x -> { id, column, name: x.name, note: x.note, machine: Just m }
       Nothing -> { id, column, name: m, note: "", machine: Just m }
 
+-- | A Geode synth's node, by its id: under Engine, named for the synth,
+-- | its firmware the note.
+bandNode :: Array GeodeSynth -> String -> Maybe Node
+bandNode synths id = do
+  name <- stripPrefix (Pattern "g:") id
+  g <- Array.find (\x -> x.name == name) synths
+  pure { id, column: Engine, name: g.name, note: g.firmware <> (if g.mute then " · muted" else ""), machine: Nothing }
+
 -- | A node's place in reading order: machines in the dashboard's order,
 -- | everything else in `fixed`'s, named ports and instruments after the fixed
 -- | ones in their column. For the layout's `nodeSort`, so the chart holds
@@ -701,6 +778,8 @@ nodeRank :: Node -> Tuple Column (Tuple Int String)
 nodeRank nd = Tuple nd.column (Tuple at nd.name)
   where
   at = case nd.machine of
+    -- the Geode band stands under everything else in its column
+    Nothing | inBand nd.id -> 1000 + fromMaybe 0 (findIndex (\x -> x.id == nd.id) fixed)
     Just m -> fromMaybe 99 (findIndex (\x -> x.slot == m) machineNames)
     -- loops by machine, then number
     Nothing | Just l <- loopOf nd.id -> 100 * fromMaybe 99 (findIndex (\x -> x.slot == l.machine) machineNames) + l.n

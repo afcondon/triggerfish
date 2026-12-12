@@ -29,7 +29,7 @@ node :: String -> Column -> String -> Node
 node id column name = { id, column, name, note: "", machine: Nothing }
 
 wire :: String -> String -> Link
-wire from to = { from, to, signal: Midi, machine: "x", streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control: false, bone: false, voice: Nothing }
+wire from to = { from, to, signal: Midi, machine: "x", streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control: false, bone: false, voice: Nothing, gain: 1.0 }
 
 -- | The fixed list's order: what the chart drew before.
 fixedOrder :: Flow -> Order
@@ -52,6 +52,7 @@ screenshot =
         <> [ wire "sets" "d-dirt", wire "port:din" "rample", wire "port:usb2" "inst:usb2", wire "port:iac" "ableton"
            , wire "port:tidal" "ableton", wire "fh2" "modular" ]
         <> map (\i -> wire i "ears") [ "ableton", "rample", "d-dirt", "modular", "inst:usb2" ]
+  , synths: []
   }
 
 -- | A small linear congruential generator, so a failing wiring can be named
@@ -89,6 +90,7 @@ randomFlow seed =
   in
     { nodes: concatMap identity layers <> [ node "ears" Heard "Your ears" ]
     , links: links <> map (\nd -> wire nd.id "ears") insts
+    , synths: []
     }
 
 -- | Every order of a list.
