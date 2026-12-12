@@ -34,6 +34,9 @@ import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmware
 import Reef.Balistes.Kit (canonKit, laneNote)
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
 import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Modulation (Jack, Lfo)
+import Triggerfish.Geode.Modulation as Modulation
+import Reef.Selene.Model (EnvSlot)
 import Triggerfish.Geode.Synth as Synth
 
 data SynthEdit
@@ -44,6 +47,11 @@ data SynthEdit
   | CycleOverflow String
   | SetParam String String Number
   | ClearParam String String
+  -- Cenote's modulation: a knob's jack (Nothing pulls the cable), an LFO,
+  -- an envelope
+  | SetJack String String (Maybe Jack)
+  | SetLfo String Int Lfo
+  | SetEnvelope String Int EnvSlot
 
 applyEdit :: SynthEdit -> Array Synth -> Array Synth
 applyEdit e xs = case e of
@@ -54,6 +62,9 @@ applyEdit e xs = case e of
   CycleOverflow n -> on n \s -> s { overflow = Synth.nextOverflow s.overflow }
   SetParam n p v -> on n \s -> s { patch = Object.insert p v s.patch }
   ClearParam n p -> on n \s -> s { patch = Object.delete p s.patch }
+  SetJack n p j -> on n \s -> s { mod = s.mod { jacks = maybe (Object.delete p) (Object.insert p) j s.mod.jacks } }
+  SetLfo n i l -> on n \s -> s { mod = s.mod { lfos = fromMaybe s.mod.lfos (Array.updateAt i l s.mod.lfos) } }
+  SetEnvelope n i e -> on n \s -> s { mod = s.mod { envelopes = fromMaybe s.mod.envelopes (Array.updateAt i e s.mod.envelopes) } }
   where
   on n f = map (\s -> if s.name == n then f s else s) xs
 
@@ -68,7 +79,8 @@ newName f xs = fromMaybe base (find free ([ base ] <> map (\i -> base <> "-" <> 
 
 -- | `onClose` is the sheet's "done", where it opens over something (the
 -- | routing grid); Cenote's chambers have nothing to close.
-type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: Maybe i }
+-- | `jacks`: draw a jack beside each knob (Cenote), or not (the routing grid).
+type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: Maybe i, jacks :: Boolean }
 
 -- | The head of a sheet: whose it is, and, over the routing grid, a way into
 -- | its chamber in Cenote and the "done" that closes it.
@@ -115,9 +127,9 @@ kitSheet cb onPad pad panels s =
                 [ HH.text (padName n) ]
           )
       , if null padParams then HH.p [ cls "matrix-hint" ] [ HH.text "The kit's params come from /geode/firmwares.js, which this page could not read." ]
-        else HH.table [ cls "geode-patch" ] (map (row cb s) padParams)
+        else HH.table [ cls "geode-patch" ] (map (row cb { jacks = false } s) padParams)
       , if null kitParams then HH.text ""
-        else HH.table [ cls "geode-patch kit-wide" ] (map (row cb s) kitParams)
+        else HH.table [ cls "geode-patch kit-wide" ] (map (row cb { jacks = false } s) kitParams)
       , HH.div [ cls "geode-pool" ]
           [ HH.button [ cls "remove", HE.onClick \_ -> cb.onEdit (RemoveSynth s.name), HP.title "remove this kit: routes to it stay, shown as missing, until you remove them" ] [ HH.text "remove kit" ] ]
       ]
@@ -160,11 +172,37 @@ row cb s p =
     clear = HH.button [ cls "clear", HE.onClick \_ -> cb.onEdit (ClearParam s.name p.name), HP.title "back to the firmware's own value", HP.disabled (isNothing value) ] [ HH.text "\x00d7" ]
   in
     HH.tr [ cls (if isNothing value then "unset" else "set") ]
-      [ HH.th [ HP.title p.name ] [ HH.text p.label ]
+      ([ HH.th [ HP.title p.name ] [ HH.text p.label ]
       , HH.td_ [ control p value set ]
       , HH.td [ cls "val" ] [ HH.text (maybe "default" (readout p) value) ]
       , HH.td_ [ clear ]
-      ]
+      ] <> (if cb.jacks && p.kind == Knob then [ jackCell cb s p ] else []))
+
+-- | A knob's jack: what is patched into it, and how much. Unpatched, a
+-- | quiet socket; patched, the source's name and its amount, -1 to 1.
+jackCell :: forall w i. Callbacks i -> Synth -> ParamSpec -> HH.HTML w i
+jackCell cb s p =
+  let
+    jack = Object.lookup p.name s.mod.jacks
+    set j = cb.onEdit (SetJack s.name p.name j)
+    pick t = set (Modulation.sourceOfKey t <#> \src -> { source: src, amount: maybe 0.5 _.amount jack })
+  in
+    HH.td [ cls ("jack" <> if isJust jack then " patched" else "") ]
+      ( [ HH.select [ HE.onValueChange pick, HP.title "patch an LFO or an envelope into this knob" ]
+            ( [ HH.option [ HP.value "", HP.selected (isNothing jack) ] [ HH.text "\x25CB" ] ]
+              <> (Modulation.allSources <#> \src ->
+                    HH.option [ HP.value (Modulation.sourceKey src), HP.selected (map _.source jack == Just src) ] [ HH.text (Modulation.sourceLabel src) ]) )
+        ]
+        <> case jack of
+             Just j ->
+               [ HH.input
+                   [ HP.type_ HP.InputRange, HP.min (-1.0), HP.max 1.0, HP.step (HP.Step 0.01), HP.value (show j.amount)
+                   , HP.title "how far it moves the knob: up to half its range either way; below 0 inverts"
+                   , HE.onValueInput \t -> maybe (set (Just j)) (\a -> set (Just j { amount = a })) (Number.fromString t) ]
+               , HH.span [ cls "amt" ] [ HH.text (toStringWith (fixed 2) j.amount) ]
+               ]
+             Nothing -> []
+      )
 
 control :: forall w i. ParamSpec -> Maybe Number -> (Number -> i) -> HH.HTML w i
 control p value set = case p.kind of

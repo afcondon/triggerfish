@@ -11,7 +11,6 @@
 -- | the routing grid's own edits, and a keyboard that plays it here, on this
 -- | page's own Geode, at a chosen gate length.
 -- |
--- | Not yet: the LFOs and envelopes (the brief's steps 3 and 4).
 module Triggerfish.Cenote (component) where
 
 import Prelude
@@ -39,6 +38,7 @@ import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack (SynthEdit(..))
 import Triggerfish.Geode.Rack as Rack
+import Triggerfish.Geode.ModPanel as ModPanel
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Route as Route
@@ -272,7 +272,8 @@ render st =
     , HH.main [ cls "cave" ]
         ( map (chamber st) (onTab st)
           <> [ HH.section [ cls "chamber new", HP.id (chamberId "+") ]
-                 [ Rack.newSheet { onEdit: EditSynth, onClose: Nothing } st.synths ] ] )
+                 [ HH.h2 [ cls "name" ] [ HH.text "+ synth" ]
+                 , Rack.newSheet { onEdit: EditSynth, onClose: Nothing, jacks: false } st.synths ] ] )
     ]
   where
   tabButton t label =
@@ -291,9 +292,12 @@ chamber st s =
     , HP.id (chamberId s.name)
     , HE.onMouseDown \_ -> Focus s.name
     ]
-    [ voices st s
+    [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel s.firmware) ] ]
+    , voices st s
     , keyboard st s
-    , Rack.sheet { onEdit: EditSynth, onClose: Nothing } (ChoosePad s.name) (fromMaybe 1 (Object.lookup s.name st.pads)) st.panels s
+    -- a synth's LFOs and envelopes; a kit has none (AC, 2026-12-12)
+    , if isKit s.firmware then HH.text "" else ModPanel.view EditSynth s
+    , Rack.sheet { onEdit: EditSynth, onClose: Nothing, jacks: true } (ChoosePad s.name) (fromMaybe 1 (Object.lookup s.name st.pads)) st.panels s
     ]
 
 -- | The voices that can reach this synth, lit when they do. A synth takes

@@ -607,9 +607,9 @@ view env =
                 ]
             , mixer
             ]
-      | key == newSynthKey -> Rack.newSheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing) } env.synths
+      | key == newSynthKey -> Rack.newSheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing), jacks: false } env.synths
       | Just s <- synthOf key ->
-          Rack.sheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing) }
+          Rack.sheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing), jacks: false }
             (\n -> env.onSheet (Just ("geode:" <> s.name <> "@" <> show n))) (kitPadOf key) env.geodePanels s
     Just key -> sheet key
     Nothing -> pickDetails

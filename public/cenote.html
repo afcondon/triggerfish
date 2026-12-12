@@ -70,7 +70,10 @@
     .geode-patch.kit-wide { margin-top: 6px; border-top: 1px solid var(--faint); }
     /* the sheet inside a chamber is the chamber's body, not a sheet over a grid */
     .chamber .matrix-sheet { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 12px; }
-    .chamber .matrix-sheet .who { font: 800 26px/1.1 var(--display); letter-spacing: -.01em; margin-bottom: 8px; }
+    /* the chamber's name is its own head; the sheet's would repeat it */
+    .chamber .matrix-sheet > .who { display: none; }
+    .chamber h2.name { margin: 0 0 10px; font: 800 28px/1.1 var(--display); letter-spacing: -.01em; }
+    .chamber h2.name small { margin-left: 10px; font: 600 11px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 
     /* ── the page ─────────────────────────────────────────────────────── */
     .cenote { display: flex; flex-direction: column; height: 100vh; }
@@ -102,6 +105,28 @@
     .keys button:active { background: var(--reef); color: var(--plate); }
     .keys.pads-keys { height: auto; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
     .keys.pads-keys button { padding: 10px 0; justify-content: center; align-items: center; font: 600 11px var(--mono); color: var(--ink); }
+
+    /* a synth's sources: its LFOs and envelopes, side by side */
+    .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 14px 0 4px; }
+    .source { border: 1px solid var(--rule); padding: 10px 12px; }
+    .source h3 { margin: 0; font: 700 11px var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--reef); }
+    .source .patched { margin: 2px 0 8px; font-size: 11.5px; color: var(--muted); }
+    .source .row { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 6px; margin: 2px 0; }
+    .source div.row { display: flex; gap: 4px; }
+    .source .row .val { font: 400 11px var(--mono); text-align: right; }
+    .source input[type=range] { width: 100%; accent-color: var(--reef); }
+    .source .waves { display: flex; gap: 3px; margin-bottom: 6px; }
+    .source .waves button, .source div.row button { border: 1px solid var(--rule); background: var(--plate); padding: 2px 7px; font: 500 11px var(--mono); cursor: pointer; }
+    .source .waves button.on, .source div.row button.on { background: var(--ink); color: var(--plate); border-color: var(--ink); }
+    .envdraw { display: block; margin: 2px 0 6px; }
+    .envdraw .base { stroke: var(--rule); stroke-width: 1; }
+    .envdraw .curve { fill: none; stroke-width: 2; }
+    /* a knob's jack */
+    .geode-patch td.jack { white-space: nowrap; padding-left: 10px; }
+    .geode-patch td.jack select { font: 11px var(--mono); }
+    .geode-patch td.jack.patched select { background: var(--reef); color: var(--plate); }
+    .geode-patch td.jack input[type=range] { width: 90px; vertical-align: middle; accent-color: var(--reef); }
+    .geode-patch td.jack .amt { font: 11px var(--mono); color: var(--muted); }
   </style>
 </head>
 <body>
