@@ -16,8 +16,8 @@
 -- | face and fish. Everything else is standard, and styled by `dashboard.html`.
 -- |
 -- | One page, the chart, with its lenses at their own addresses (`#atlantis`
--- | for the X-ray, `#storage`) and a routing matrix opened over it at `#notes`
--- | or `#drums`, so the table is not the first thing seen; see the plan.
+-- | for the X-ray, `#storage`) and the routing grid opened over it at `#routing`
+-- | (one grid since 2026-12-12), so the table is not the first thing seen; see the plan.
 module Triggerfish.Dashboard
   ( component
   ) where
@@ -77,6 +77,7 @@ import Triggerfish.Route as Route
 import Triggerfish.Router as Router
 import Triggerfish.Continuo as Continuo
 import Triggerfish.Routing.Matrix as Matrix
+import Triggerfish.Routing.Folds as RoutingFolds
 import Reef.Route as HarmonyRoute
 import Triggerfish.Routing.Edit as RE
 import Triggerfish.Routing.Model as RM
@@ -137,22 +138,11 @@ openWindowMs = 90000.0
 type Heard = { state :: Bus.MachineState, at :: Number }
 
 
--- | The hash names an open matrix: `#notes`, `#drums` (and the old `#routing`,
--- | which was the routing page, opens the notes), so the back button and
--- | bookmarks work.
-matrixOfHash :: String -> Maybe Matrix.Grid
-matrixOfHash = case _ of
-  "notes" -> Just Matrix.Notes
-  "routing" -> Just Matrix.Notes
-  "drums" -> Just Matrix.Drums
-  "continuo" -> Just Matrix.Hosted
-  _ -> Nothing
-
-hashOfGrid :: Matrix.Grid -> String
-hashOfGrid = case _ of
-  Matrix.Notes -> "notes"
-  Matrix.Drums -> "drums"
-  Matrix.Hosted -> "continuo"
+-- | The hash names the routing grid: `#routing`, and the three it was until
+-- | 2026-12-12 (`#notes`, `#drums`, `#continuo`), so old bookmarks still open
+-- | it.
+isRoutingHash :: String -> Boolean
+isRoutingHash h = h `elem` [ "routing", "notes", "drums", "continuo" ]
 
 type State =
   { mode :: Mode
@@ -182,7 +172,9 @@ type State =
   , hot :: Maybe String      -- the machine hovered on the chart
   , router :: Router.Router  -- the harmony routes, as the rig's stage holds them
   -- the notes or drums matrix, when open, its picked cell and lit column
-  , matrix :: Maybe Matrix.Grid
+  , matrix :: Boolean
+  -- what the routing grid has folded, by hand (`Routing.Folds`)
+  , routingFolds :: Object.Object Boolean
   , pick :: Maybe Matrix.Pick
   , focus :: Maybe String
   , sheet :: Maybe String
@@ -261,12 +253,12 @@ data Action
   | RigOpen
   | RigFrame String
   | NoOp
-  | OpenMatrix Matrix.Grid (Maybe String)
+  | OpenMatrix (Maybe String)
+  | FoldRouting (Array { key :: String, folded :: Boolean })
   | CloseMatrix
   | PickCell (Maybe Matrix.Pick)
   | OpenSheet (Maybe String)
   | FoldDrums Boolean
-  | ShowGrid Matrix.Grid
   | CycleVoice
   | EditSynth Rack.SynthEdit
   | OpenMixer
@@ -312,7 +304,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
+      , matrix: false, routingFolds: Object.empty, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -422,7 +414,7 @@ handleAction = case _ of
   KeyDown ke | (KE.key ke == "e" || KE.key ke == "E") && not (KE.altKey ke || KE.ctrlKey ke || KE.metaKey ke) -> do
     typing <- liftEffect (isFormField (KE.toEvent ke))
     st <- H.get
-    unless (typing || st.mixerOpen || isJust st.matrix) do
+    unless (typing || st.mixerOpen || st.matrix) do
       liftEffect $ preventDefault (KE.toEvent ke)
       handleAction (OpenFx (not st.fxOpen))
   KeyDown ke -> for_ (Tempo.hotkey ke) \d -> do
@@ -520,11 +512,9 @@ handleAction = case _ of
 
   FromHash h -> do
     H.modify_ _ { lens = lensOfHash h, confirmingDown = false }
-    case matrixOfHash h of
-      Just g -> H.modify_ _ { mixerOpen = false } *> handleAction (OpenMatrix g Nothing)
-      Nothing
-        | h == "geode" -> handleAction OpenMixer
-        | otherwise -> H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing, mixerOpen = false }
+    if isRoutingHash h then H.modify_ _ { mixerOpen = false } *> handleAction (OpenMatrix Nothing)
+    else if h == "geode" then handleAction OpenMixer
+    else H.modify_ _ { matrix = false, focus = Nothing, pick = Nothing, mixerOpen = false }
 
   Hover m -> H.modify_ _ { hot = m }
 
@@ -662,13 +652,14 @@ handleAction = case _ of
 
   NoOp -> pure unit
 
-  OpenMatrix g focus -> do
+  OpenMatrix focus -> do
     -- the view is its address, however it was opened (a tab, the chart)
-    liftEffect (Route.writeHash (hashOfGrid g))
+    liftEffect (Route.writeHash "routing")
+    folds <- liftEffect RoutingFolds.load
     -- the voice may have been changed in Vetula since: read it as it opens
     voice <- liftEffect Voice.chosen
     synths <- liftEffect Synth.load
-    H.modify_ _ { matrix = Just g, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
+    H.modify_ _ { matrix = true, routingFolds = folds, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
     -- the firmwares' params, once: geode-web's table, from /geode/
     st <- H.get
     when (Object.isEmpty st.geodePanels) do
@@ -698,7 +689,7 @@ handleAction = case _ of
     liftEffect (Route.writeHash "geode")
     mix <- liftEffect Mix.load
     synths <- liftEffect Synth.load
-    H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = Nothing, meters = [] }
+    H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = false, meters = [] }
     -- the effects' params, once: geode-web's table, from /geode/
     st <- H.get
     when (Object.isEmpty st.geodePanels) do
@@ -768,7 +759,7 @@ handleAction = case _ of
       H.modify_ _ { now = at, meters = Array.snoc (Array.filter (\h -> h.frame.page /= f.page) st.meters) { frame: f, at } }
 
   CloseMatrix -> do
-    H.modify_ _ { matrix = Nothing, focus = Nothing, pick = Nothing, sheet = Nothing }
+    H.modify_ _ { matrix = false, focus = Nothing, pick = Nothing, sheet = Nothing }
     liftEffect (Route.writeHash "")
 
   PickCell p -> H.modify_ _ { pick = p, sheet = Nothing }
@@ -776,9 +767,11 @@ handleAction = case _ of
   OpenSheet k -> H.modify_ _ { sheet = k, pick = Nothing }
   FoldDrums b -> H.modify_ _ { foldDrums = b, pick = Nothing }
   -- writeHash is replaceState, which fires no hashchange
-  ShowGrid g -> do
-    liftEffect (Route.writeHash (hashOfGrid g))
-    handleAction (OpenMatrix g Nothing)
+  FoldRouting changes -> do
+    st <- H.get
+    let folds = foldl (\o c -> Object.insert c.key c.folded o) st.routingFolds changes
+    liftEffect (RoutingFolds.save folds)
+    H.modify_ _ { routingFolds = folds, pick = Nothing }
 
   -- A sample voice's ▶: played once, now, through the rig.
   Audition dest -> for_ (RO.auditionLine dest) sendRig
@@ -802,18 +795,19 @@ handleAction = case _ of
     H.modify_ _ { table = t' }
     syncCards
 
-  -- A link in the chart opens the matrix that edits it, its column lit.
+  -- A link in the chart opens the routing grid, its column lit, and its
+  -- machine and the column's group unfolded so the light can be seen.
   ChartLink m to -> when (m `elem` [ "odonus", "balistes", "selene", "limulus" ]) do
     let
-      grid = if m == "limulus" then Matrix.Drums else Matrix.gridOf m
+      drums = m == "balistes" || m == "limulus"
       focus
         | Just p <- stripPrefix (Pattern "port:") to = Just ("midi:" <> p)
-        | to == "fh2" = Just (if grid == Matrix.Drums then "fh2gate" else "fh2env")
+        | to == "fh2" = Just (if drums then "fh2gate" else "fh2env")
         | to == "continuo" = Just "continuo"
         | to == "d-dirt" = Just "sample"
         | otherwise = Nothing
-    -- a link into Continuo opens Continuo's own grid
-    handleAction (OpenMatrix (if to == "continuo" && grid == Matrix.Notes then Matrix.Hosted else grid) focus)
+    handleAction (OpenMatrix focus)
+    handleAction (FoldRouting (Matrix.revealing m focus <#> \key -> { key, folded: false }))
 
   where
   sendRig line = do
@@ -861,19 +855,19 @@ render st =
   HH.div [ cls "dash" ]
     [ topBar st
     , HH.main [ cls "body" ]
-        [ case st.matrix of
-            Just g -> routing g
-            Nothing
+        [ case unit of
+            _
+              | st.matrix -> routing
               | st.mixerOpen -> Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
               | otherwise -> flowChart st
         ]
     ]
   where
-  routing g = Matrix.view g
+  routing = Matrix.view
           { table: st.table, ports: st.ports, continuo: st.continuo, continuoOutput: st.continuoOutput, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
-          , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums
+          , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums, folds: st.routingFolds, onFolds: FoldRouting
           , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
-          , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
+          , onFold: FoldDrums, onClose: CloseMatrix
           , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
 
@@ -1298,7 +1292,7 @@ topBar st =
             [ tab (onChart FlowView.Flowing) "#" "Flow" "What plays, and where it goes."
             , tab (onChart FlowView.XRay) "#atlantis" "X-ray" "The rig's processes on its whole skeleton: each one's state and restart, with the flow faded behind."
             , tab (onChart FlowView.Storage) "#storage" "Storage" "What each part keeps, and how long it lasts, on the same skeleton as the X-ray."
-            , tab (isJust st.matrix) "#notes" "Routing" "Where each voice, lane and instrument plays."
+            , tab st.matrix "#routing" "Routing" "Where each voice, lane and instrument plays."
             , tab st.mixerOpen "#geode" "Mixer" "The Geode synths' levels, sends and effects."
             , HH.a [ cls "tab about", HP.href "/about.html", HP.target "atlantis-about" ] [ HH.text "About" ]
             ]
@@ -1312,7 +1306,7 @@ topBar st =
     , machineBar st
     ]
   where
-  onChart l = isNothing st.matrix && not st.mixerOpen && st.lens == l
+  onChart l = not st.matrix && not st.mixerOpen && st.lens == l
   tab on href label tip =
     HH.a
       ( [ cls ("tab" <> if on then " on" else ""), HP.href href, HP.title tip ]
@@ -1344,26 +1338,14 @@ machineBar st =
       ] <> viewControls
     )
   where
-  viewControls = case st.matrix of
-    Just g ->
-      (if g == Matrix.Drums then
-         [ HH.label [ cls "fold", HP.title "show lanes routed exactly alike as one row; a click in it routes them all" ]
-             [ HH.input [ HP.type_ HP.InputCheckbox, HP.checked st.foldDrums, HE.onChecked FoldDrums ]
-             , HH.text " fold alike"
-             ]
-         ]
-       else [])
-      <> [ HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "Routing" ]
-             (Matrix.grids <#> \x ->
-                HH.button
-                  [ cls (if g == x.grid then "on" else "")
-                  , HP.attr (AttrName "aria-pressed") (if g == x.grid then "true" else "false")
-                  , HP.title x.hint
-                  , HE.onClick \_ -> ShowGrid x.grid
-                  ]
-                  [ HH.text x.label ])
-         ]
-    Nothing
+  viewControls = case unit of
+    _
+      | st.matrix ->
+          [ HH.label [ cls "fold", HP.title "show Balistes's lanes routed exactly alike as one row; a click in it routes them all" ]
+              [ HH.input [ HP.type_ HP.InputCheckbox, HP.checked st.foldDrums, HE.onChecked FoldDrums ]
+              , HH.text " lanes alike as one"
+              ]
+          ]
       | st.mixerOpen -> []
       | otherwise ->
           [ HH.div [ cls "toggles", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "The chart's views" ]

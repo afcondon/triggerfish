@@ -219,6 +219,20 @@
     .matrix-details input { width: 4em; font: 13px var(--mono); border: none; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); }
     .matrix-details .remove { color: var(--alarm); }
     .matrix-card table.m th.col.has-sheet { cursor: pointer; }
+    /* one grid, folded by machine and by group (2026-12-12) */
+    .matrix-card table.m button.fold { all: unset; cursor: pointer; font: inherit; color: inherit; }
+    .matrix-card table.m button.fold:hover { color: var(--reef); }
+    /* the rotated column labels rise into the group row: keep its fold over them */
+    .matrix-card table.m th.group button.fold { position: relative; z-index: 2; background: var(--plate); padding-right: 6px; }
+    .matrix-card table.m th.machine { text-align: left; vertical-align: top; padding: 7px 14px 0 0; font: 700 10px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--ink); white-space: nowrap; border-top: 1px solid var(--ink); }
+    .matrix-card table.m tr.first th.row, .matrix-card table.m tr.first td, .matrix-card table.m tr.machine-row th, .matrix-card table.m tr.machine-row td { border-top: 1px solid var(--ink); }
+    .matrix-card table.m tr.machine-row th.row { color: var(--muted); font-size: 12px; }
+    .matrix-card table.m th.group.shut { color: var(--muted); padding-right: 6px; }
+    .matrix-card table.m th.col.shut { background: color-mix(in srgb, var(--rule) 35%, transparent); }
+    .matrix-card table.m th.col.shut .lab b { font-family: var(--mono); }
+    .matrix-card table.m td.sum { background: color-mix(in srgb, var(--rule) 25%, transparent); }
+    .matrix-card table.m td.sum .count { font: 600 11px var(--mono); color: var(--ink); }
+    .matrix-card table.m td.inert { cursor: default; background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--rule) 45%, transparent) 5px 6px); }
     .matrix-card table.m th.col.has-sheet .lab b::after { content: " ⚙"; font-weight: 400; color: var(--muted); }
     .matrix-sheet { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 10px; font-size: 13px; }
     .matrix-sheet .who { font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
