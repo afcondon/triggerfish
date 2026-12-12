@@ -20,12 +20,14 @@
 -- | which returns wet only, in stereo, through the return's level into the
 -- | master. The effect is either the browser's own node (a convolver on a
 -- | decaying-noise impulse; a delay line with feedback through a low-pass) or
--- | the Geode firmware built for that bus, Halite (Beads' reverb) or Magnetite
--- | (our tape delay), loaded from geode-web. They swap at the same place in
--- | the graph (geode-web's INTERFACE.md, "Effects: sends and returns").
+-- | one of the Geode effects for that bus, loaded from geode-web: on the
+-- | reverb, Celestine (our plate) or Halite (Beads' reverb); on the delay,
+-- | Magnetite (our tape delay). They swap at the same place in the graph
+-- | (geode-web's INTERFACE.md, "Effects: sends and returns").
 -- |
--- | A Geode effect also has a patch: its params by name, as `firmwares.js`
--- | lists them, set over the firmware's own values; a param taken out of the
+-- | Each Geode effect has a patch of its own, kept while another is chosen:
+-- | its params by name, as `firmwares.js` lists them, set over the firmware's
+-- | own values; a param taken out of the
 -- | patch goes back to the value the firmware started with. Its `tempo` is the
 -- | host's: every page playing Geode passes its clock's tempo (Link's, with the
 -- | rig up), so Magnetite synced to a division lands on the beat. The delay
@@ -44,13 +46,17 @@ module Triggerfish.Geode.Mix
   , Sends
   , Send(..)
   , Engine(..)
+  , GeodeEffect(..)
+  , effectsFor
+  , effectKey
+  , effectLabel
+  , patchOf
   , Return
   , Mix
   , MixEdit(..)
   , allSends
   , sendKey
   , sendLabel
-  , geodeFirmware
   , returnOf
   , sendOf
   , defaultReturn
@@ -89,8 +95,9 @@ module Triggerfish.Geode.Mix
 import Prelude
 
 import Data.Int (toNumber)
-import Data.Maybe (fromMaybe)
-import Data.Nullable (Nullable, notNull, toMaybe)
+import Data.Array as Array
+import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Nullable (Nullable, notNull, null, toMaybe)
 import Data.Number (log, pow, sqrt)
 import Effect (Effect)
 import Foreign.Object (Object)
@@ -116,17 +123,41 @@ sendLabel = case _ of
   Reverb -> "reverb"
   Delay -> "delay"
 
--- | A return's effect: the browser's own node, or the Geode firmware built
--- | for its bus.
-data Engine = Plain | Geode
+-- | The Geode effects.
+data GeodeEffect = Celestine | Halite | Magnetite
+
+derive instance Eq GeodeEffect
+
+-- | Its name in `firmwares.js`, and in the store.
+effectKey :: GeodeEffect -> String
+effectKey = case _ of
+  Celestine -> "celestine"
+  Halite -> "halite"
+  Magnetite -> "magnetite"
+
+effectLabel :: GeodeEffect -> String
+effectLabel = case _ of
+  Celestine -> "Celestine"
+  Halite -> "Halite"
+  Magnetite -> "Magnetite"
+
+effectOfKey :: String -> Maybe GeodeEffect
+effectOfKey = case _ of
+  "celestine" -> Just Celestine
+  "halite" -> Just Halite
+  "magnetite" -> Just Magnetite
+  _ -> Nothing
+
+-- | The Geode effects a bus can take, its default first.
+effectsFor :: Send -> Array GeodeEffect
+effectsFor = case _ of
+  Reverb -> [ Celestine, Halite ]
+  Delay -> [ Magnetite ]
+
+-- | A return's effect: the browser's own node, or a Geode effect for its bus.
+data Engine = Plain | Geode GeodeEffect
 
 derive instance Eq Engine
-
--- | The Geode firmware a bus takes, by its name in `firmwares.js`.
-geodeFirmware :: Send -> String
-geodeFirmware = case _ of
-  Reverb -> "halite"
-  Delay -> "magnetite"
 
 -- | A synth's send to each bus, in dB; at `minDb` the send is off.
 type Sends = { reverb :: Number, delay :: Number }
@@ -134,8 +165,9 @@ type Sends = { reverb :: Number, delay :: Number }
 -- | One synth's place in the mix. 0 dB is the synth as the pool trim leaves it.
 type Strip = { levelDb :: Number, mute :: Boolean, sends :: Sends }
 
--- | A bus's return into the master, and its Geode effect's patch.
-type Return = { levelDb :: Number, mute :: Boolean, engine :: Engine, params :: Object Number }
+-- | A bus's return into the master, and each of its Geode effects' patch, by
+-- | `effectKey`.
+type Return = { levelDb :: Number, mute :: Boolean, engine :: Engine, patches :: Object (Object Number) }
 
 type Mix =
   { masterDb :: Number
@@ -152,8 +184,8 @@ data MixEdit
   | SetReturn Send Number
   | ToggleReturnMute Send
   | SetEngine Send Engine
-  | SetEffectParam Send String Number
-  | ClearEffectParam Send String
+  | SetEffectParam Send GeodeEffect String Number
+  | ClearEffectParam Send GeodeEffect String
   | SetMaster Number
   | ToggleLimiter
 
@@ -164,9 +196,18 @@ minDb = -40.0
 maxDb :: Number
 maxDb = 6.0
 
--- | A return as the store keeps it: the engine as a flag, and no patch stored
--- | as none.
-type StoredReturn = { levelDb :: Number, mute :: Boolean, geode :: Boolean, params :: Nullable (Object Number) }
+-- | A return as the store keeps it: its effect by key ("plain" for the
+-- | browser's own), and its patches. Before 2026-12-12 (4) it kept a flag
+-- | `geode` and one patch, `params`, for the bus's one Geode effect (Halite on
+-- | the reverb); those read as that effect.
+type StoredReturn =
+  { levelDb :: Number
+  , mute :: Boolean
+  , effect :: Nullable String
+  , geode :: Boolean
+  , params :: Nullable (Object Number)
+  , patches :: Nullable (Object (Object Number))
+  }
 
 type Stored =
   { masterDb :: Number
@@ -186,13 +227,37 @@ load :: Effect Mix
 load = loadImpl minDb <#> \st -> st { reverb = fromStored Reverb st.reverb, delay = fromStored Delay st.delay }
   where
   fromStored send rt =
-    { levelDb: rt.levelDb, mute: rt.mute, engine: if rt.geode then Geode else Plain
-    , params: fromMaybe (defaultReturn send).params (toMaybe rt.params) }
+    let
+      dflt = defaultReturn send
+      -- the effect a stored mix from before the choice had: the bus's first
+      legacy = case send of
+        Reverb -> Halite
+        Delay -> Magnetite
+      engine = case toMaybe rt.effect of
+        Just "plain" -> Plain
+        Just k -> maybe dflt.engine Geode (effectOfKey k)
+        Nothing
+          | isNothing (toMaybe rt.params) && isNothing (toMaybe rt.patches) && rt.geode -> dflt.engine
+          | rt.geode -> Geode legacy
+          | otherwise -> Plain
+      patches = case toMaybe rt.patches, toMaybe rt.params of
+        Just ps, _ -> Object.union ps dflt.patches
+        Nothing, Just old -> Object.union (Object.singleton (effectKey legacy) old) dflt.patches
+        Nothing, Nothing -> dflt.patches
+    in { levelDb: rt.levelDb, mute: rt.mute, engine, patches }
 
 save :: Mix -> Effect Unit
 save mix = saveImpl (mix { reverb = toStored mix.reverb, delay = toStored mix.delay })
   where
-  toStored rt = { levelDb: rt.levelDb, mute: rt.mute, geode: rt.engine == Geode, params: notNull rt.params }
+  toStored rt =
+    { levelDb: rt.levelDb, mute: rt.mute
+    , effect: notNull (case rt.engine of
+        Plain -> "plain"
+        Geode e -> effectKey e)
+    , geode: rt.engine /= Plain
+    , params: null
+    , patches: notNull rt.patches
+    }
 
 -- | Call when another page changes the mix.
 foreign import onChange :: Effect Unit -> Effect Unit
@@ -200,14 +265,19 @@ foreign import onChange :: Effect Unit -> Effect Unit
 strip :: String -> Mix -> Strip
 strip name mix = fromMaybe { levelDb: 0.0, mute: false, sends: { reverb: minDb, delay: minDb } } (Object.lookup name mix.strips)
 
--- | A return as nothing stored leaves it: 0 dB, its Geode effect, and the
--- | delay synced to the tempo.
+-- | A return as nothing stored leaves it: 0 dB, its first Geode effect
+-- | (Celestine on the reverb), and the delay synced to the tempo.
 defaultReturn :: Send -> Return
-defaultReturn send = { levelDb: 0.0, mute: false, engine: Geode, params }
+defaultReturn send = { levelDb: 0.0, mute: false, engine, patches }
   where
-  params = case send of
+  engine = maybe Plain Geode (Array.head (effectsFor send))
+  patches = case send of
     Reverb -> Object.empty
-    Delay -> Object.singleton "sync" 1.0
+    Delay -> Object.singleton (effectKey Magnetite) (Object.singleton "sync" 1.0)
+
+-- | An effect's patch on a bus.
+patchOf :: GeodeEffect -> Return -> Object Number
+patchOf e rt = fromMaybe Object.empty (Object.lookup (effectKey e) rt.patches)
 
 -- | The effect params the host sets, never the patch.
 hostOwnedEffectParams :: Array String
@@ -231,8 +301,8 @@ applyEdit e mix = case e of
   SetReturn send db -> withReturn send _ { levelDb = clamp minDb maxDb db }
   ToggleReturnMute send -> withReturn send \rt -> rt { mute = not rt.mute }
   SetEngine send engine -> withReturn send _ { engine = engine }
-  SetEffectParam send name v -> withReturn send \rt -> rt { params = Object.insert name v rt.params }
-  ClearEffectParam send name -> withReturn send \rt -> rt { params = Object.delete name rt.params }
+  SetEffectParam send e name v -> withReturn send \rt -> rt { patches = Object.insert (effectKey e) (Object.insert name v (patchOf e rt)) rt.patches }
+  ClearEffectParam send e name -> withReturn send \rt -> rt { patches = Object.insert (effectKey e) (Object.delete name (patchOf e rt)) rt.patches }
   SetMaster db -> mix { masterDb = clamp minDb maxDb db }
   ToggleLimiter -> mix { limiter = not mix.limiter }
   where
@@ -290,9 +360,9 @@ foreign import busImpl :: Master -> String -> Effect Bus
 foreign import setBusGainImpl :: Master -> Bus -> Number -> Effect Unit
 foreign import setSendGainImpl :: Master -> Bus -> String -> Number -> Effect Unit
 foreign import setReturnGainImpl :: Master -> String -> Number -> Effect Unit
-foreign import attachEffectImpl :: forall p. Master -> String -> Instrument p -> Effect Unit
-foreign import useEffectImpl :: Master -> String -> Boolean -> Effect Boolean
-foreign import applyEffectParamsImpl :: Master -> String -> Array String -> Object Number -> Effect Unit
+foreign import attachEffectImpl :: forall p. Master -> String -> String -> Instrument p -> Effect Unit
+foreign import useEffectImpl :: Master -> String -> String -> Effect Boolean
+foreign import applyEffectParamsImpl :: Master -> String -> String -> Array String -> Object Number -> Effect Unit
 foreign import setTempoImpl :: Master -> Number -> Effect Unit
 foreign import connectImpl :: forall p. Instrument p -> Bus -> Effect Unit
 foreign import startMetersImpl :: Master -> Effect Unit
@@ -321,19 +391,21 @@ setSendGain m b send = setSendGainImpl m b (sendKey send)
 setReturnGain :: Master -> Send -> Number -> Effect Unit
 setReturnGain m send = setReturnGainImpl m (sendKey send)
 
--- | Give a bus its loaded Geode effect, to be used when its engine is Geode.
-attachEffect :: forall p. Master -> Send -> Instrument p -> Effect Unit
-attachEffect m send = attachEffectImpl m (sendKey send)
+-- | Give a bus a loaded Geode effect, to be used when its engine is that one.
+attachEffect :: forall p. Master -> Send -> GeodeEffect -> Instrument p -> Effect Unit
+attachEffect m send e = attachEffectImpl m (sendKey send) (effectKey e)
 
--- | Put an engine's node on a bus, between its sends and its return. Geode
--- | before its firmware is attached keeps the plain node, and answers false.
+-- | Put an engine's node on a bus, between its sends and its return. A Geode
+-- | effect not yet attached leaves the plain node, and answers false.
 useEffect :: Master -> Send -> Engine -> Effect Boolean
-useEffect m send engine = useEffectImpl m (sendKey send) (engine == Geode)
+useEffect m send engine = useEffectImpl m (sendKey send) case engine of
+  Plain -> ""
+  Geode e -> effectKey e
 
 -- | Set a bus's attached Geode effect to its patch: each param in it, and the
 -- | firmware's starting value for each not, the host's own excepted.
-applyEffectParams :: Master -> Send -> Object Number -> Effect Unit
-applyEffectParams m send = applyEffectParamsImpl m (sendKey send) hostOwnedEffectParams
+applyEffectParams :: Master -> Send -> GeodeEffect -> Object Number -> Effect Unit
+applyEffectParams m send e = applyEffectParamsImpl m (sendKey send) (effectKey e) hostOwnedEffectParams
 
 -- | The tempo every Geode effect with a `tempo` follows, now and when loaded.
 setTempo :: Master -> Number -> Effect Unit

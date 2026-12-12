@@ -52,9 +52,10 @@
 -- | Every module sounds into its synth's bus, and the buses into this page's
 -- | master and limiter (`Triggerfish.Geode.Mix`), whose levels the Dashboard's
 -- | mixer sets and whose meters it shows. Each bus also sends to a reverb and a
--- | delay. A return whose engine is Geode loads its firmware (Halite,
--- | Magnetite) the first time the mix asks for it, and plays the browser's own
--- | effect until that has loaded, or for good if it cannot.
+-- | delay. A return on a Geode effect (Celestine or Halite on the reverb,
+-- | Magnetite on the delay) loads it the first time the mix asks for it, and
+-- | plays the browser's own effect until that has loaded, or for good if it
+-- | cannot.
 -- |
 -- | AudioWorklet runs only on a secure page: https, or http on localhost. On
 -- | `http://<host>:3023` from another machine the load fails, and the page
@@ -251,8 +252,11 @@ applyMix = Ref.read state.master >>= traverse_ \m -> do
     Mix.setReturnGain m send (Mix.returnGain mix send)
     let rt = Mix.returnOf send mix
     inPlace <- Mix.useEffect m send rt.engine
-    Mix.applyEffectParams m send rt.params
-    when (rt.engine == Mix.Geode && not inPlace) (loadEffect m send)
+    case rt.engine of
+      Mix.Plain -> pure unit
+      Mix.Geode e -> do
+        Mix.applyEffectParams m send e (Mix.patchOf e rt)
+        unless inPlace (loadEffect m send e)
 
 -- | The tempo this page's clock runs at (Link's, with the rig up). Call it as
 -- | the clock reports; only a change reaches the effects.
@@ -263,27 +267,29 @@ followTempo bpm = do
     Ref.write (Just bpm) state.tempo
     Ref.read state.master >>= traverse_ \m -> Mix.setTempo m bpm
 
--- | Load a send bus's Geode effect, once, and put it in place when it comes.
--- | If it cannot load, the bus keeps the browser's own effect.
-loadEffect :: Master -> Mix.Send -> Effect Unit
-loadEffect m send = do
-  let key = Mix.sendKey send
+-- | Load one of a send bus's Geode effects, once, and put it in place when
+-- | it comes (if it is still the one chosen). If it cannot load, the bus keeps
+-- | the browser's own effect.
+loadEffect :: Master -> Mix.Send -> Mix.GeodeEffect -> Effect Unit
+loadEffect m send e = do
+  let key = Mix.sendKey send <> ":" <> Mix.effectKey e
   asked <- Ref.read state.effects
   unless (key `elem` asked) do
     Ref.write (Array.snoc asked key) state.effects
     ctx <- context
     launchAff_ do
-      result <- attempt case send of
-        Mix.Reverb -> attach ctx (Proxy :: Proxy (Named "halite"))
-        Mix.Delay -> attach ctx (Proxy :: Proxy (Named "magnetite"))
+      result <- attempt case e of
+        Mix.Celestine -> attach ctx (Proxy :: Proxy (Named "celestine"))
+        Mix.Halite -> attach ctx (Proxy :: Proxy (Named "halite"))
+        Mix.Magnetite -> attach ctx (Proxy :: Proxy (Named "magnetite"))
       liftEffect case result of
-        Left err -> Console.warn ("Geode: could not load the " <> Mix.geodeFirmware send <> " effect; the " <> key <> " bus keeps the browser's own: " <> show err)
+        Left err -> Console.warn ("Geode: could not load " <> Mix.effectLabel e <> "; the " <> Mix.sendKey send <> " bus keeps the browser's own: " <> show err)
         Right _ -> applyMix
   where
   attach :: forall f. IsSymbol f => AudioContext -> Proxy (Named f) -> Aff Unit
   attach ctx p = do
     i <- GA.load distribution ctx p
-    liftEffect (Mix.attachEffect m send i)
+    liftEffect (Mix.attachEffect m send e i)
 
 -- | The synths as stored, read once and then kept; another tab's change
 -- | arrives through `Synth.onChange`.

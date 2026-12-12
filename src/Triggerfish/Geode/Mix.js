@@ -6,15 +6,29 @@ const METERS = "triggerfish.geode.meters";
 
 const num = (x, d) => (typeof x === "number" && isFinite(x) ? x : d);
 
-// A return as stored: its level, its mute, and whether its effect is Geode's
-// (the default) or the browser's own.
+// A return as stored: its level, its mute, its effect ("plain" for the
+// browser's own), and each Geode effect's patch. `geode` and `params` are
+// the form before the choice of effect, read by Mix.purs as the bus's first.
+const numbers = (o) => {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) if (typeof v === "number" && isFinite(v)) out[k] = v;
+  return out;
+};
 const returnOf = (r) => {
   const o = r && typeof r === "object" ? r : {};
-  const params = {};
-  if (o.params && typeof o.params === "object") {
-    for (const [k, v] of Object.entries(o.params)) if (typeof v === "number" && isFinite(v)) params[k] = v;
+  const obj = (x) => x && typeof x === "object";
+  let patches = null;
+  if (obj(o.patches)) {
+    patches = {};
+    for (const [k, p] of Object.entries(o.patches)) if (obj(p)) patches[k] = numbers(p);
   }
-  return { levelDb: num(o.levelDb, 0), mute: o.mute === true, geode: o.geode !== false, params: o.params ? params : null };
+  return {
+    levelDb: num(o.levelDb, 0), mute: o.mute === true,
+    effect: typeof o.effect === "string" ? o.effect : null,
+    geode: o.geode !== false,
+    params: obj(o.params) ? numbers(o.params) : null,
+    patches,
+  };
 };
 
 // `off` is the faders' floor: a send stored as nothing is off.
@@ -95,7 +109,7 @@ export const masterImpl = (ctx) => () => {
     plain.output.connect(gain);
     gain.connect(input);
     gain.connect(meter);
-    returns[key] = { sum, plain, geode: null, current: plain, gain, analyser: meter };
+    returns[key] = { sum, plain, geodes: {}, current: plain, gain, analyser: meter };
   }
   const master = { ctx, input, limiter, analyser, limited: true, buses: new Map(), returns, timer: null, lastLoud: false };
   return master;
@@ -134,19 +148,20 @@ const plainDelay = (ctx) => {
 
 export const setReturnGainImpl = (master) => (key) => (g) => () => glide(master.returns[key].gain.gain, g, master.ctx);
 
-// A Geode effect loaded for a bus: kept, to be put in place by useEffect.
-// Its starting values are kept, so a param taken out of the patch can go back.
-export const attachEffectImpl = (master) => (key) => (instrument) => () => {
+// A Geode effect loaded for a bus, by its name: kept, to be put in place by
+// useEffect. Its starting values are kept, so a param taken out of the patch
+// can go back.
+export const attachEffectImpl = (master) => (key) => (name) => (instrument) => () => {
   const initial = {};
   for (const p of instrument.firmware.params) initial[p.name] = instrument.get(p.name);
-  master.returns[key].geode = { input: instrument.node, output: instrument.node, instrument, initial };
+  master.returns[key].geodes[name] = { input: instrument.node, output: instrument.node, instrument, initial };
   if (master.tempo !== undefined && "tempo" in initial) instrument.set("tempo", master.tempo);
 };
 
-// The patch onto the attached Geode effect; what it leaves out, back to the
-// starting value. Only what differs from the value last sent is sent.
-export const applyEffectParamsImpl = (master) => (key) => (hostOwned) => (params) => () => {
-  const g = master.returns[key].geode;
+// The patch onto a bus's attached Geode effect; what it leaves out, back to
+// the starting value. Only what differs from the value last sent is sent.
+export const applyEffectParamsImpl = (master) => (key) => (name) => (hostOwned) => (params) => () => {
+  const g = master.returns[key].geodes[name];
   if (!g) return;
   for (const [name, start] of Object.entries(g.initial)) {
     if (hostOwned.includes(name)) continue;
@@ -158,15 +173,19 @@ export const applyEffectParamsImpl = (master) => (key) => (hostOwned) => (params
 export const setTempoImpl = (master) => (bpm) => () => {
   master.tempo = bpm;
   for (const r of Object.values(master.returns)) {
-    if (r.geode && "tempo" in r.geode.initial && r.geode.instrument.get("tempo") !== bpm) r.geode.instrument.set("tempo", bpm);
+    for (const g of Object.values(r.geodes)) {
+      if ("tempo" in g.initial && g.instrument.get("tempo") !== bpm) g.instrument.set("tempo", bpm);
+    }
   }
 };
 
-// Put the Geode effect (when asked and attached) or the plain one between the
-// bus's sum and its return. Answers whether Geode's is the one in place.
-export const useEffectImpl = (master) => (key) => (geode) => () => {
+// Put the named Geode effect (when attached) or, for "", the plain one
+// between the bus's sum and its return. Answers whether the named one is in
+// place.
+export const useEffectImpl = (master) => (key) => (name) => () => {
   const r = master.returns[key];
-  const want = geode && r.geode ? r.geode : r.plain;
+  const g = name ? r.geodes[name] : undefined;
+  const want = g || r.plain;
   if (r.current !== want) {
     r.sum.disconnect(r.current.input);
     r.current.output.disconnect(r.gain);
@@ -174,7 +193,7 @@ export const useEffectImpl = (master) => (key) => (geode) => () => {
     want.output.connect(r.gain);
     r.current = want;
   }
-  return want === r.geode;
+  return g !== undefined;
 };
 
 export const setLimiterImpl = (master) => (on) => () => {
