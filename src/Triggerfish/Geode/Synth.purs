@@ -32,12 +32,14 @@ module Triggerfish.Geode.Synth
 import Prelude
 
 import Data.Array as Array
-import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Nullable (Nullable, toMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Nullable (Nullable, notNull, null, toMaybe)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Foreign.Object (Object)
 import Foreign.Object as Object
+import Triggerfish.Geode.Modulation (Modulation)
+import Triggerfish.Geode.Modulation as Modulation
 import Reef.Voices (Assign(..), Instrument, Overflow(..), geodePlaits, geodeRings)
 import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule, isKit)
 
@@ -51,6 +53,8 @@ type Synth =
   , assign :: Assign
   , overflow :: Overflow
   , patch :: Patch
+  -- its LFOs and envelopes, and what they move (Cenote)
+  , mod :: Modulation
   }
 
 minVoices :: Int
@@ -67,7 +71,7 @@ defaultSynths = allFirmwares <#> \f -> newSynth (firmwareKey f) f
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
 newSynth name f =
-  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f }
+  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none }
 
 -- | A firmware's starting patch: only what differs from the firmware's own
 -- | defaults. Obsidian starts on the yellow bank's Tine (bank 3, slot 3).
@@ -139,6 +143,8 @@ type Stored =
   , assign :: String
   , overflow :: String
   , patch :: Patch
+  -- absent before Cenote: read as nothing patched
+  , mod :: Nullable Modulation.Stored
   }
 
 -- | The stored synths, or the defaults when none are stored. A stored synth
@@ -159,12 +165,16 @@ load = map (maybe' defaultSynths (Array.mapMaybe decode) <<< toMaybe) loadImpl
       , assign: fromMaybe RoundRobin (assignFromKey s.assign)
       , overflow: fromMaybe StealOldest (overflowFromKey s.overflow)
       , patch: s.patch
+      , mod: maybe Modulation.none Modulation.decode (toMaybe s.mod)
       }
 
 save :: Array Synth -> Effect Unit
 save = saveImpl <<< map \s ->
   ({ name: s.name, firmware: firmwareKey s.firmware, voices: s.voices
-   , assign: assignKey s.assign, overflow: overflowKey s.overflow, patch: s.patch } :: Stored)
+   , assign: assignKey s.assign, overflow: overflowKey s.overflow, patch: s.patch
+   -- untouched modulation stores as nothing, so a synth Cenote has not
+   -- modulated stores as it did before
+   , mod: if s.mod == Modulation.none then null else notNull (Modulation.encode s.mod) } :: Stored)
 
 foreign import loadImpl :: Effect (Nullable (Array Stored))
 foreign import saveImpl :: Array Stored -> Effect Unit

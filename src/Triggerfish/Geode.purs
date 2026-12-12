@@ -75,6 +75,12 @@ import Data.Array (elem, find, replicate, (!!))
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Int (toNumber)
+import Data.Int as Int
+import Effect.Random (random)
+import Control.Monad (join)
+import Triggerfish.Geode.Modulation as Modulation
+import Triggerfish.Geode.Panels (Panels)
+import Triggerfish.Geode.Panels as GeodePanels
 import Data.Number (abs)
 import Data.Map (Map)
 import Data.Map as Map
@@ -184,6 +190,8 @@ type Live =
   , voices :: Voices
   , lastPitch :: Array Number
   , heldUntil :: Array Number
+  -- each module's last note, for its envelopes (Cenote's modulation)
+  , strikes :: Array (Maybe Modulation.Strike)
   }
 
 type State =
@@ -195,6 +203,12 @@ type State =
   , tempo :: Ref (Maybe Number)
   , synths :: Ref (Maybe (Array Synth))
   , live :: Ref (Map String Live)
+  -- the firmwares' params, for the ranges a jack moves a knob across
+  , panels :: Ref (Maybe Panels)
+  -- whether the modulation's tick runs, and how far ahead each synth's
+  -- modulation is scheduled (AudioContext seconds)
+  , ticking :: Ref Boolean
+  , scheduled :: Ref (Map String Number)
   }
 
 state :: State
@@ -205,7 +219,10 @@ state = unsafePerformEffect ado
   tempo <- Ref.new Nothing
   synths <- Ref.new Nothing
   live <- Ref.new Map.empty
-  in { context, master, effects, tempo, synths, live }
+  panels <- Ref.new Nothing
+  ticking <- Ref.new false
+  scheduled <- Ref.new Map.empty
+  in { context, master, effects, tempo, synths, live, panels, ticking, scheduled }
 
 -- | The shared context (48 kHz, as the firmwares' time constants require),
 -- | made on first use and resumed if the browser suspended it.
@@ -313,6 +330,8 @@ refresh = do
         -- a param taken out of the patch goes back to the firmware's own
         -- value, which only a fresh load knows
         | Array.any (\k -> not (Object.member k s.patch)) (Object.keys l.synth.patch) -> retire name l
+        -- so does a jack taken out: its knob goes back to where it is set
+        | Array.any (\k -> not (Object.member k s.mod.jacks)) (Object.keys l.synth.mod.jacks) -> retire name l
         | otherwise -> case l.rack of
             Ready modules
               | Array.length modules < s.voices -> retire name l
@@ -335,7 +354,8 @@ retire name l = do
 
 fresh :: Synth -> Rack -> Live
 fresh s rack =
-  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate s.voices (-1.0), heldUntil: replicate s.voices 0.0 }
+  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate s.voices (-1.0), heldUntil: replicate s.voices 0.0
+  , strikes: replicate s.voices Nothing }
 
 applyPatch :: Synth -> Module -> Effect Unit
 applyPatch s m = for_ (Object.toUnfoldable s.patch :: Array (Tuple String Number)) \(Tuple p v) ->
@@ -354,6 +374,7 @@ ensure s = Ref.read state.live >>= \live -> case Map.lookup s.name live of
   Just _ -> pure unit
   Nothing -> do
     Ref.modify_ (Map.insert s.name (fresh s Loading)) state.live
+    startModulation
     ctx <- context
     launchAff_ do
       result <- attempt (traverse (\_ -> load ctx s) (replicate s.voices unit))
@@ -439,6 +460,14 @@ strike modules l n = do
       when' t = At (Seconds t)
     m.noteOn pitch velocity (when' at)
     m.noteOff pitch (when' end)
+    draw <- random
+    let struck = { at, strike: { velocity: clamp 1 127 n.velocity, gateMs: durMs, random: 2.0 * draw - 1.0 } }
+    Ref.modify_ (Map.update (\cur -> Just cur { strikes = fromMaybe cur.strikes (Array.updateAt i (Just struck) cur.strikes) }) l.synth.name) state.live
+    -- the schedule already reaches past the note's start, played as if no
+    -- note were coming: take it back to the start and schedule again now
+    when (Modulation.hasJacks l.synth.mod) do
+      Ref.modify_ (Map.update (Just <<< min at) l.synth.name) state.scheduled
+      tick
     Ref.modify_ (Map.update (\cur -> Just cur
       { lastPitch = fromMaybe cur.lastPitch (Array.updateAt i pitch cur.lastPitch)
       , heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
@@ -447,6 +476,67 @@ strike modules l n = do
     Gate i true -> Just i
     Trigger i _ -> Just i
     _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Modulation (Cenote): LFOs and envelopes moving the knobs they are jacked to
+-- ---------------------------------------------------------------------------
+
+-- | How often the tick runs, how far ahead it schedules, and the step
+-- | between scheduled values. Control rate, not audio rate (AC, 2026-12-12:
+-- | the modular rig is for that).
+tickMs :: Int
+tickMs = 25
+
+horizon :: Number
+horizon = 0.08
+
+step :: Number
+step = 0.01
+
+-- | Start the tick, once a page, and load the firmwares' params for the
+-- | ranges jacks move across.
+startModulation :: Effect Unit
+startModulation = do
+  running <- Ref.read state.ticking
+  unless running do
+    Ref.write true state.ticking
+    launchAff_ do
+      result <- attempt GeodePanels.load
+      liftEffect case result of
+        Right ps -> Ref.write (Just ps) state.panels
+        Left _ -> pure unit
+    everyImpl tickMs tick
+
+-- | Schedule every jacked knob of every sounding synth from where its
+-- | schedule reached to the horizon.
+tick :: Effect Unit
+tick = Ref.read state.context >>= traverse_ \ctx -> do
+  Seconds now <- GA.currentTime ctx
+  bpm <- fromMaybe 120.0 <$> Ref.read state.tempo
+  panels <- fromMaybe Object.empty <$> Ref.read state.panels
+  live <- Ref.read state.live
+  sched <- Ref.read state.scheduled
+  for_ (Map.toUnfoldable live :: Array (Tuple String Live)) \(Tuple name l) ->
+    case l.rack of
+      Ready modules | Modulation.hasJacks l.synth.mod -> do
+        let
+          from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
+          n = Int.floor ((now + horizon - from) / step)
+          times = map (\k -> from + toNumber k * step) (Array.range 0 (n - 1))
+          specs = GeodePanels.paramsOf l.synth.firmware panels
+          owned = hostOwned l.synth.firmware
+          jacks = Array.mapMaybe (\(Tuple p j) -> find (\sp -> sp.name == p) specs <#> \sp ->
+                    { param: p, jack: j, range: { lo: sp.min, hi: sp.max, base: fromMaybe ((sp.min + sp.max) / 2.0) (Object.lookup p l.synth.patch) } })
+                    (Array.filter (\(Tuple p _) -> not (p `elem` owned)) (Object.toUnfoldable l.synth.mod.jacks))
+        when (n > 0) do
+          Ref.modify_ (Map.insert name (from + toNumber n * step)) state.scheduled
+          for_ (Array.mapWithIndex Tuple modules) \(Tuple i m) ->
+            for_ jacks \x -> for_ times \t -> do
+              let src = Modulation.sourceAt l.synth.mod { bpm, voice: i, strike: join (l.strikes !! i) } t x.jack.source
+              m.set x.param (Modulation.jackValue x.range x.jack src) (At (Seconds t))
+      _ -> pure unit
+
+foreign import everyImpl :: Int -> Effect Unit -> Effect Unit
 
 -- | Every module's note-off now: what a transport's stop or a Hush asks. A
 -- | Plaits dies away at DECAY's rate; a Rings rings out on its own.
