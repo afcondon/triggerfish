@@ -1216,7 +1216,7 @@ machineBar st =
     ( [ HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "Mode" ]
           [ seg "Solo" Solo, seg "Atlantis" Atlantis ]
       -- then the view's own controls: the chart's toggles, the routing's
-      -- grids (and the drums' fold), the mixer's effect on each bus
+      -- grids (and the drums' fold), nothing yet for the mixer
       , HH.span [ cls "spacer" ] []
       ] <> viewControls
     )
@@ -1241,32 +1241,13 @@ machineBar st =
                   [ HH.text x.label ])
          ]
     Nothing
-      | st.mixerOpen -> Mix.allSends >>= \b ->
-          let current = (Mix.returnOf b st.mix).engine
-              choices = map Mix.Geode (Mix.effectsFor b) <> [ Mix.Plain ]
-          in
-            [ HH.span [ cls "seglabel" ] [ HH.text (Mix.sendLabel b) ]
-            , HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") ("The " <> Mix.sendLabel b <> "'s effect") ]
-                (choices <#> \e ->
-                   HH.button
-                     [ cls (if e == current then "on" else "")
-                     , HP.attr (AttrName "aria-pressed") (if e == current then "true" else "false")
-                     , HP.title (engineTip e)
-                     , HE.onClick \_ -> EditMix (Mix.SetEngine b e)
-                     ]
-                     [ HH.text (Mixer.engineName e) ])
-            ]
+      | st.mixerOpen -> []
       | otherwise ->
           [ HH.div [ cls "toggles", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "The chart's views" ]
               [ toggle "Relays" "Draw Diaphus, which delivers every MIDI note the rig sends." st.relays ShowRelays
               , toggle "Every voice" "Open every machine into its voices: one line per channel, head or lane." st.allVoices ShowAllVoices
               ]
           ]
-  engineTip = case _ of
-    Mix.Geode Mix.Celestine -> "Celestine: our plate, Dattorro's figure-eight tank, with pre-delay, low cut, freeze and an optional shimmer."
-    Mix.Geode Mix.Halite -> "Halite: Beads' reverb, unmodified."
-    Mix.Geode Mix.Magnetite -> "Magnetite: our tape delay, synced to the page's clock."
-    Mix.Plain -> "The browser's own: a convolver on decaying noise, or a delay line fed back through a low-pass."
   toggle label tip on act =
     HH.button
       [ cls (if on then "on" else "")

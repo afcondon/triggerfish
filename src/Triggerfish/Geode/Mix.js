@@ -6,9 +6,8 @@ const METERS = "triggerfish.geode.meters";
 
 const num = (x, d) => (typeof x === "number" && isFinite(x) ? x : d);
 
-// A return as stored: its level, its mute, its effect ("plain" for the
-// browser's own), and each Geode effect's patch. `geode` and `params` are
-// the form before the choice of effect, read by Mix.purs as the bus's first.
+// A return as stored: its level, its mute, and its effect's patch under the
+// effect's key. `params` is the one patch of the form before 2026-12-12 (4).
 const numbers = (o) => {
   const out = {};
   for (const [k, v] of Object.entries(o)) if (typeof v === "number" && isFinite(v)) out[k] = v;
@@ -24,8 +23,6 @@ const returnOf = (r) => {
   }
   return {
     levelDb: num(o.levelDb, 0), mute: o.mute === true,
-    effect: typeof o.effect === "string" ? o.effect : null,
-    geode: o.geode !== false,
     params: obj(o.params) ? numbers(o.params) : null,
     patches,
   };
@@ -67,10 +64,10 @@ export const onChange = (k) => () => {
 //                                                                    └─► analyser
 //
 // Two send buses, "reverb" and "delay". A bus's sum is mono: Web Audio adds
-// every send into it and mixes the sum down to (L + R) / 2. Its effect is a
-// node pair (input, output) that returns wet only, in stereo: the browser's
-// own (`plain`), or the Geode firmware attached to it, whose one AudioNode is
-// both. `useEffect` swaps one for the other between the sum and the return.
+// every send into it and mixes the sum down to (L + R) / 2. Its effect, a
+// Geode firmware (Celestine, Magnetite), returns wet only, in stereo; it goes
+// between the sum and the return when it has loaded (`attachEffect`), and the
+// bus is silent until then.
 //
 // The limiter is the compressor and the soft clip together: the browser's
 // compressor is not a brick wall (its attack lets a transient through), so
@@ -100,68 +97,40 @@ export const masterImpl = (ctx) => () => {
   clip.connect(analyser);
   analyser.connect(ctx.destination);
   const returns = {};
-  for (const [key, plain] of [["reverb", plainReverb(ctx)], ["delay", plainDelay(ctx)]]) {
+  for (const key of ["reverb", "delay"]) {
     const sum = new GainNode(ctx, { channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers" });
     const gain = ctx.createGain();
     const meter = ctx.createAnalyser();
     meter.fftSize = 2048;
-    sum.connect(plain.input);
-    plain.output.connect(gain);
     gain.connect(input);
     gain.connect(meter);
-    returns[key] = { sum, plain, geodes: {}, current: plain, gain, analyser: meter };
+    returns[key] = { sum, effect: null, gain, analyser: meter };
   }
   const master = { ctx, input, limiter, analyser, limited: true, buses: new Map(), returns, timer: null, lastLoud: false };
   return master;
 };
 
-// The browser's own reverb: a convolver on 2.4 s of decaying noise, its two
-// channels independent, so a mono send comes back wide.
-const plainReverb = (ctx) => {
-  const rate = ctx.sampleRate, seconds = 2.4, n = Math.floor(rate * seconds);
-  const ir = ctx.createBuffer(2, n, rate);
-  for (let c = 0; c < 2; c++) {
-    const d = ir.getChannelData(c);
-    // 60 dB down at `seconds`; the first 8 ms left empty, a little predelay
-    const pre = Math.floor(rate * 0.008);
-    for (let i = pre; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-6.9 * (i / rate) / seconds);
-  }
-  const node = new ConvolverNode(ctx, { buffer: ir });
-  return { input: node, output: node };
-};
-
-// The browser's own delay: 375 ms, its repeats fed back at 0.4 through a
-// 3.5 kHz low-pass, so each comes back darker. Wet only, mono to both sides.
-const plainDelay = (ctx) => {
-  const input = ctx.createGain();
-  const delay = new DelayNode(ctx, { maxDelayTime: 2, delayTime: 0.375 });
-  const tone = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 3500 });
-  const feedback = new GainNode(ctx, { gain: 0.4 });
-  const output = new GainNode(ctx, { channelCount: 2, channelCountMode: "explicit" });
-  input.connect(delay);
-  delay.connect(tone);
-  tone.connect(feedback);
-  feedback.connect(delay);
-  tone.connect(output);
-  return { input, output };
-};
-
 export const setReturnGainImpl = (master) => (key) => (g) => () => glide(master.returns[key].gain.gain, g, master.ctx);
 
-// A Geode effect loaded for a bus, by its name: kept, to be put in place by
-// useEffect. Its starting values are kept, so a param taken out of the patch
-// can go back.
-export const attachEffectImpl = (master) => (key) => (name) => (instrument) => () => {
+// A bus's effect, loaded: put between its sum and its return. Its starting
+// values are kept, so a param taken out of the patch can go back.
+export const attachEffectImpl = (master) => (key) => (instrument) => () => {
+  const r = master.returns[key];
+  if (r.effect) return;
   const initial = {};
   for (const p of instrument.firmware.params) initial[p.name] = instrument.get(p.name);
-  master.returns[key].geodes[name] = { input: instrument.node, output: instrument.node, instrument, initial };
+  r.effect = { instrument, initial };
   if (master.tempo !== undefined && "tempo" in initial) instrument.set("tempo", master.tempo);
+  r.sum.connect(instrument.node);
+  instrument.node.connect(r.gain);
 };
 
-// The patch onto a bus's attached Geode effect; what it leaves out, back to
-// the starting value. Only what differs from the value last sent is sent.
-export const applyEffectParamsImpl = (master) => (key) => (name) => (hostOwned) => (params) => () => {
-  const g = master.returns[key].geodes[name];
+export const hasEffectImpl = (master) => (key) => () => master.returns[key].effect !== null;
+
+// The patch onto a bus's effect; what it leaves out, back to the starting
+// value. Only what differs from the value last sent is sent.
+export const applyEffectParamsImpl = (master) => (key) => (hostOwned) => (params) => () => {
+  const g = master.returns[key].effect;
   if (!g) return;
   for (const [name, start] of Object.entries(g.initial)) {
     if (hostOwned.includes(name)) continue;
@@ -173,28 +142,11 @@ export const applyEffectParamsImpl = (master) => (key) => (name) => (hostOwned) 
 export const setTempoImpl = (master) => (bpm) => () => {
   master.tempo = bpm;
   for (const r of Object.values(master.returns)) {
-    for (const g of Object.values(r.geodes)) {
-      if ("tempo" in g.initial && g.instrument.get("tempo") !== bpm) g.instrument.set("tempo", bpm);
-    }
+    const g = r.effect;
+    if (g && "tempo" in g.initial && g.instrument.get("tempo") !== bpm) g.instrument.set("tempo", bpm);
   }
 };
 
-// Put the named Geode effect (when attached) or, for "", the plain one
-// between the bus's sum and its return. Answers whether the named one is in
-// place.
-export const useEffectImpl = (master) => (key) => (name) => () => {
-  const r = master.returns[key];
-  const g = name ? r.geodes[name] : undefined;
-  const want = g || r.plain;
-  if (r.current !== want) {
-    r.sum.disconnect(r.current.input);
-    r.current.output.disconnect(r.gain);
-    r.sum.connect(want.input);
-    want.output.connect(r.gain);
-    r.current = want;
-  }
-  return g !== undefined;
-};
 
 export const setLimiterImpl = (master) => (on) => () => {
   if (master.limited === on) return;
