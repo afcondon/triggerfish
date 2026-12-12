@@ -3,8 +3,9 @@
 -- | or the browser's own; the master's level and the limiter, and how hard the
 -- | limiter works.
 -- |
--- | A modal for now (AC, 2026-12-11); its place in the end is a box in the
--- | flow chart, clicked open.
+-- | A view of its own on the Dashboard since 2026-12-12, beside the chart's
+-- | and the routing (it began as a modal); its place in the end may also be a
+-- | box in the flow chart, clicked open.
 -- |
 -- | The meters come from the pages that play Geode (`Triggerfish.Geode.Mix`):
 -- | each has its own master and limiter, so the master's meter and the
@@ -51,14 +52,8 @@ cls = HP.class_ <<< HH.ClassName
 
 view :: forall w i. Env i -> HH.HTML w i
 view env =
-  HH.div [ cls "matrix-modal", HP.attr (HH.AttrName "role") "dialog" ]
-    [ HH.div [ cls "matrix-backdrop", HE.onClick \_ -> env.onClose ] []
-    , HH.div [ cls "matrix-card geode-mixer" ]
-        [ HH.div [ cls "matrix-top" ]
-            [ HH.div [ cls "matrix-switch" ] [ HH.span [ cls "matrix-tab on" ] [ HH.text "Geode mix" ] ]
-            , HH.button [ cls "matrix-close", HE.onClick \_ -> env.onClose, HP.title "Close (Esc)" ] [ HH.text "×" ]
-            ]
-        , HH.div [ cls "matrix-scroll" ]
+  HH.div [ cls "matrix-card page geode-mixer" ]
+        [ HH.div [ cls "matrix-scroll" ]
             [ HH.p [ cls "matrix-hint" ]
                 [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), and its sends to the reverb and the delay, taken after its fader. Each effect hears its sends in mono and returns in stereo, wet only, into the master, then a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
             , HH.table [ cls "sheet" ]
@@ -69,7 +64,6 @@ view env =
             , HH.div [ cls "geode-pages" ] pages
             ]
         ]
-    ]
   where
   fresh = Array.filter (\h -> env.now - h.at < 2000.0) env.heard
   peakIn which name = fromMaybe 0.0 (maximum (Array.concatMap (\h -> map _.peak (Array.filter (\x -> x.name == name) (which h.frame))) fresh))

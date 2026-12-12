@@ -22,6 +22,7 @@ module Triggerfish.Routing.Matrix
   , Pick
   , Env
   , view
+  , grids
   , gridOf
   , columnOf
   ) where
@@ -304,28 +305,22 @@ addEdits grid src col n = case col.addKind of
     RM.SOdonusHead h -> h + 1
     other -> fromMaybe 1 (RM.cardChannelOf other)
 
+-- | The routing grids, in the order the Dashboard's routing view offers them:
+-- | each one's name and what its cells mean.
+grids :: Array { grid :: Grid, label :: String, hint :: String }
+grids =
+  [ { grid: Notes, label: "Notes", hint: "the voices' streams · cell = channel or envelope" }
+  , { grid: Drums, label: "Drums", hint: "each lane's hits · cell = jack or voice; • = the lane's own note" }
+  , { grid: Hosted, label: "Continuo", hint: "the instruments Continuo hosts · a dot plays a voice on one; their levels and pans below" }
+  ]
+
+-- | One grid, as the Dashboard's routing view: the page beneath its second
+-- | row, which holds the choice of grid and the drums' fold.
 view :: forall w i. Grid -> Env i -> HH.HTML w i
 view grid env =
-  HH.div [ cls "matrix-modal", HP.attr (HH.AttrName "role") "dialog" ]
-    [ HH.div [ cls "matrix-backdrop", HE.onClick \_ -> env.onClose ] []
-    , HH.div [ cls "matrix-card" ]
-        [ HH.div [ cls "matrix-top" ]
-            [ HH.div [ cls "matrix-switch" ]
-                [ switch Notes "Notes" "the voices' streams · cell = channel or envelope"
-                , switch Drums "Drums" "each lane's hits · cell = jack or voice; • = the lane's own note"
-                , switch Hosted "Continuo" "the instruments Continuo hosts · a dot plays a voice on one; their levels and pans below"
-                ]
-            , if grid == Drums then
-                HH.label [ cls "matrix-fold", HP.title "show lanes routed exactly alike as one row; a click in it routes them all" ]
-                  [ HH.input [ HP.type_ HP.InputCheckbox, HP.checked env.fold, HE.onChecked env.onFold ]
-                  , HH.text " fold alike"
-                  ]
-              else HH.text ""
-            , HH.button [ cls "matrix-close", HE.onClick \_ -> env.onClose, HP.title "Close (Esc)" ] [ HH.text "×" ]
-            ]
-        , HH.div [ cls "matrix-scroll" ] [ table ]
-        , details
-        ]
+  HH.div [ cls "matrix-card page" ]
+    [ HH.div [ cls "matrix-scroll" ] [ table ]
+    , details
     ]
   where
   srcs = sources grid env.table <> (if grid == Drums then [] else map RM.cardSource env.cards)
@@ -339,8 +334,6 @@ view grid env =
     | otherwise = map pure srcs
   sig src = map (\c -> map (\x -> { dest: x.leg.dest, on: x.leg.on, offsetMs: x.leg.offsetMs }) (legsIn grid env src c.key)) cols
   cols = columns grid env
-  switch g label hint =
-    HH.button [ cls ("matrix-tab" <> if g == grid then " on" else ""), HE.onClick \_ -> env.onGrid g, HP.title hint ] [ HH.text label ]
   -- the chart opens the matrix on "continuo": light every instrument's column
   focused c = env.focus == Just c.key || (env.focus == Just "continuo" && Str.take 9 c.key == "continuo:")
   groups = Array.foldl (\acc c -> case Array.unsnoc acc of

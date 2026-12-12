@@ -146,6 +146,12 @@ matrixOfHash = case _ of
   "continuo" -> Just Matrix.Hosted
   _ -> Nothing
 
+hashOfGrid :: Matrix.Grid -> String
+hashOfGrid = case _ of
+  Matrix.Notes -> "notes"
+  Matrix.Drums -> "drums"
+  Matrix.Hosted -> "continuo"
+
 type State =
   { mode :: Mode
   , now :: Number
@@ -252,6 +258,7 @@ data Action
   | PickCell (Maybe Matrix.Pick)
   | OpenSheet (Maybe String)
   | FoldDrums Boolean
+  | ShowGrid Matrix.Grid
   | CycleVoice
   | EditSynth Rack.SynthEdit
   | OpenMixer
@@ -625,10 +632,12 @@ handleAction = case _ of
   NoOp -> pure unit
 
   OpenMatrix g focus -> do
+    -- the view is its address, however it was opened (a tab, the chart)
+    liftEffect (Route.writeHash (hashOfGrid g))
     -- the voice may have been changed in Vetula since: read it as it opens
     voice <- liftEffect Voice.chosen
     synths <- liftEffect Synth.load
-    H.modify_ _ { matrix = Just g, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
+    H.modify_ _ { matrix = Just g, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
     -- the firmwares' params, once: geode-web's table, from /geode/
     st <- H.get
     when (Object.isEmpty st.geodePanels) do
@@ -655,6 +664,7 @@ handleAction = case _ of
     H.modify_ _ { browserVoice = next }
 
   OpenMixer -> do
+    liftEffect (Route.writeHash "geode")
     mix <- liftEffect Mix.load
     synths <- liftEffect Synth.load
     H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = Nothing, meters = [] }
@@ -691,6 +701,10 @@ handleAction = case _ of
 
   OpenSheet k -> H.modify_ _ { sheet = k, pick = Nothing }
   FoldDrums b -> H.modify_ _ { foldDrums = b, pick = Nothing }
+  -- writeHash is replaceState, which fires no hashchange
+  ShowGrid g -> do
+    liftEffect (Route.writeHash (hashOfGrid g))
+    handleAction (OpenMatrix g Nothing)
 
   -- A sample voice's ▶: played once, now, through the rig.
   Audition dest -> for_ (RO.auditionLine dest) sendRig
@@ -773,19 +787,21 @@ render st =
   HH.div [ cls "dash" ]
     [ topBar st
     , HH.main [ cls "body" ]
-        [ flowChart st ]
-    , case st.matrix of
-        Nothing -> HH.text ""
-        Just g -> Matrix.view g
+        [ case st.matrix of
+            Just g -> routing g
+            Nothing
+              | st.mixerOpen -> Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
+              | otherwise -> flowChart st
+        ]
+    ]
+  where
+  routing g = Matrix.view g
           { table: st.table, ports: st.ports, continuo: st.continuo, continuoOutput: st.continuoOutput, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums
           , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
           , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
           , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
-    , if st.mixerOpen then Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
-      else HH.text ""
-    ]
 
 -- | The signal-flow chart: what the open pages drive, by the path the mode
 -- | gives them. Conspicillum and Quadrat route themselves rather than through
@@ -1152,15 +1168,17 @@ topBar st =
         ( [ HH.a
               [ cls "brand", HP.href "#", HP.title "Triggerfish: home", HP.attr (AttrName "aria-current") "page" ]
               [ HH.text "Triggerfish" ]
+        -- The views, one at a time: the chart through each of its three
+        -- lenses, the routing grids, the Geode mixer. Each is an address, so
+        -- a bookmark or a link lands on it.
         , HH.nav [ cls "tabs", HP.attr (AttrName "aria-label") "Views" ]
-            ( [ tab Matrix.Notes "#notes" "Routing: Notes"
-              , tab Matrix.Drums "#drums" "Routing: Drums"
-              , tab Matrix.Hosted "#continuo" "Continuo"
-              , HH.a ([ cls ("tab" <> if st.mixerOpen then " on" else ""), HP.href "#geode" ] <> (if st.mixerOpen then [ HP.attr (AttrName "aria-current") "page" ] else []))
-                  [ HH.text "Geode mix" ]
-              ]
-                <> [ HH.a [ cls "tab", HP.href "/about.html", HP.target "atlantis-about" ] [ HH.text "About" ] ]
-            )
+            [ tab (onChart FlowView.Flowing) "#" "Flow" "What plays, and where it goes."
+            , tab (onChart FlowView.XRay) "#atlantis" "X-ray" "The rig's processes on its whole skeleton: each one's state and restart, with the flow faded behind."
+            , tab (onChart FlowView.Storage) "#storage" "Storage" "What each part keeps, and how long it lasts, on the same skeleton as the X-ray."
+            , tab (isJust st.matrix) "#notes" "Routing" "Where each voice, lane and instrument plays."
+            , tab st.mixerOpen "#geode" "Mixer" "The Geode synths' levels, sends and effects."
+            , HH.a [ cls "tab about", HP.href "/about.html", HP.target "atlantis-about" ] [ HH.text "About" ]
+            ]
         , HH.span [ cls "spacer" ] []
         , maybe (HH.text "") (TempoWidget.view (Just { bump: BumpTempo, set: SetTempo })) st.clock
         , linkHealth st
@@ -1171,10 +1189,11 @@ topBar st =
     , machineBar st
     ]
   where
-  tab g href label =
+  onChart l = isNothing st.matrix && not st.mixerOpen && st.lens == l
+  tab on href label tip =
     HH.a
-      ( [ cls ("tab" <> if st.matrix == Just g then " on" else ""), HP.href href ]
-          <> (if st.matrix == Just g then [ HP.attr (AttrName "aria-current") "page" ] else [])
+      ( [ cls ("tab" <> if on then " on" else ""), HP.href href, HP.title tip ]
+          <> (if on then [ HP.attr (AttrName "aria-current") "page" ] else [])
       )
       [ HH.text label ]
 
@@ -1196,37 +1215,45 @@ machineBar st =
   HH.div [ cls "mbar" ]
     ( [ HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "Mode" ]
           [ seg "Solo" Solo, seg "Atlantis" Atlantis ]
-      -- The machines themselves are on the chart: flowing, or in its dock.
-      -- The chart's own views, beside the rig's choices and drawn alike:
-      -- the rig's are one-of segments, these each turn on and off.
+      -- then the view's own controls: the chart's toggles, the routing's
+      -- grids (and the drums' fold), nothing yet for the mixer
       , HH.span [ cls "spacer" ] []
-      , HH.span [ cls "seglabel" ] [ HH.text "Chart" ]
-      , HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "The chart's lens" ]
-          [ lens "Flow" "What plays, and where it goes." FlowView.Flowing
-          , lens "X-ray" "The rig's processes on its whole skeleton: each one's state and restart, with the flow faded behind." FlowView.XRay
-          , lens "Storage" "What each part keeps, and how long it lasts, on the same skeleton as the X-ray." FlowView.Storage
-          ]
-      , HH.div [ cls "toggles", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "The chart's views" ]
-          [ toggle "Relays" "Draw Diaphus, which delivers every MIDI note the rig sends." st.relays ShowRelays
-          , toggle "Every voice" "Open every machine into its voices: one line per channel, head or lane." st.allVoices ShowAllVoices
-          ]
-      ]
+      ] <> viewControls
     )
   where
+  viewControls = case st.matrix of
+    Just g ->
+      (if g == Matrix.Drums then
+         [ HH.label [ cls "fold", HP.title "show lanes routed exactly alike as one row; a click in it routes them all" ]
+             [ HH.input [ HP.type_ HP.InputCheckbox, HP.checked st.foldDrums, HE.onChecked FoldDrums ]
+             , HH.text " fold alike"
+             ]
+         ]
+       else [])
+      <> [ HH.div [ cls "seg", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "Routing" ]
+             (Matrix.grids <#> \x ->
+                HH.button
+                  [ cls (if g == x.grid then "on" else "")
+                  , HP.attr (AttrName "aria-pressed") (if g == x.grid then "true" else "false")
+                  , HP.title x.hint
+                  , HE.onClick \_ -> ShowGrid x.grid
+                  ]
+                  [ HH.text x.label ])
+         ]
+    Nothing
+      | st.mixerOpen -> []
+      | otherwise ->
+          [ HH.div [ cls "toggles", HP.attr (AttrName "role") "group", HP.attr (AttrName "aria-label") "The chart's views" ]
+              [ toggle "Relays" "Draw Diaphus, which delivers every MIDI note the rig sends." st.relays ShowRelays
+              , toggle "Every voice" "Open every machine into its voices: one line per channel, head or lane." st.allVoices ShowAllVoices
+              ]
+          ]
   toggle label tip on act =
     HH.button
       [ cls (if on then "on" else "")
       , HP.attr (AttrName "aria-pressed") (if on then "true" else "false")
       , HP.title tip
       , HE.onClick \_ -> act (not on)
-      ]
-      [ HH.text label ]
-  lens label tip l =
-    HH.button
-      [ cls (if st.lens == l then "on" else "")
-      , HP.attr (AttrName "aria-pressed") (if st.lens == l then "true" else "false")
-      , HP.title tip
-      , HE.onClick \_ -> SetLens l
       ]
       [ HH.text label ]
   seg label m =
