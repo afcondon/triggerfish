@@ -15,6 +15,7 @@ module Triggerfish.Flow.View
   , Patch
   , Dock
   , DaemonLamp
+  , BandClick(..)
   , LampButton
   , Lens(..)
   ) where
@@ -65,7 +66,12 @@ type Handlers i =
   -- | a loop's starfish clicked: its machine, its mark's number, and whether
   -- | it is playing now (so the click stops it) or kept (so it starts)
   , loop :: String -> Int -> Boolean -> i
+  -- | a click on the Geode band: a line (by its ends) or a box (its node)
+  , band :: BandClick -> i
   }
+
+-- | What was clicked on the Geode band. The Dashboard says what it does.
+data BandClick = BandLine String String | BandBox String
 
 -- | What is known of one process behind a node: Bosun's word on a daemon
 -- | (`service`), or the rig doctor's on a device (no service, so no
@@ -332,8 +338,9 @@ chartOf on hot live f =
         [ svg "title" [] [ HH.text "on the beat: timed by Diaphus" ] ]
       else Nothing
 
+  isBandLine l = l.machine == "geode" && not l.bone
   linkCls l | l.bone = "bone"
-  linkCls l = (if storeLink l && not store then "stored " else "") <> sigClass l.signal <> (if l.control then " control" else "") <> (if live.keyHot == Just (kindOf l) then " khot" else "") <> (if Just l.machine == hot || (isJust l.voice && l.voice == hot) then " hot" else "") <> (if l.broken > 0 then " broken" else "") <> (if waits l then " waiting" else if sounding l then "" else " idle")
+  linkCls l = (if isBandLine l then "bandline " <> (if l.gain <= 0.0 then "off " else "") else "") <> (if storeLink l && not store then "stored " else "") <> sigClass l.signal <> (if l.control then " control" else "") <> (if live.keyHot == Just (kindOf l) then " khot" else "") <> (if Just l.machine == hot || (isJust l.voice && l.voice == hot) then " hot" else "") <> (if l.broken > 0 then " broken" else "") <> (if waits l then " waiting" else if sounding l then "" else " idle")
   -- A bone is a line, not a ribbon: it carries nothing, so it has no width
   -- to show (and alone on the chart a ribbon would fill the height).
   link route | Just l <- f.links !! route.index, l.bone =
@@ -352,7 +359,7 @@ chartOf on hot live f =
           <> maybe [] (\l -> if l.gain < 1.0 then [ attr "opacity" (n (gainOpacity l.gain)) ] else []) ours'
           -- a ribbon hovered lights its voice (a machine opened into its
           -- voices) or its machine, end to end
-          <> maybe [] (\l -> [ HE.onClick \_ -> on.link l.machine l.to
+          <> maybe [] (\l -> [ HE.onClick \_ -> if isBandLine l then on.band (BandLine l.from l.to) else on.link l.machine l.to
                               , HE.onMouseEnter \_ -> on.hover (l.voice <|> Just l.machine)
                               , HE.onMouseLeave \_ -> on.hover Nothing ]) ours')
         (maybe [] (\l -> [ svg "title" [] [ HH.text (linkTitle l) ] ]) ours')
@@ -810,12 +817,30 @@ chartOf on hot live f =
             [ label "sub" lx (cy + 11.0) "start" (show (round' sn.value)) ]
         | otherwise = [ label "sub" lx (cy + 11.0) "start" (nd.note <> " · " <> show (round' sn.value)) ]
     in
-      svg "g" [ attr "class" ("node" <> procCls nd.id) ]
-        ( [ bar sn ] <> icon <> daemonLamp nd.id sn <>
+      svg "g" ([ attr "class" ("node" <> procCls nd.id <> (if inBand nd.id then " bandbox" else "")) ] <> bandBox nd)
+        ( [ bar sn ] <> icon <> daemonLamp nd.id sn <> bandHit sn nd <>
             [ label "name" lx (cy - 2.0) "start" nd.name ]
             <> sub
             <> rigLamp nd.id lx cy
         )
+
+  -- A box on the Geode band is a button: what it does is the Dashboard's to
+  -- say, and its title says it.
+  bandBox nd
+    | inBand nd.id =
+        [ attr "role" "button", attr "tabindex" "0", HE.onClick \_ -> on.band (BandBox nd.id) ]
+    | otherwise = []
+  bandHit sn nd
+    | inBand nd.id =
+        [ svg "rect" [ attr "class" "hit", attr "x" (n sn.x0), attr "y" (n (sn.y0 - 4.0)), attr "width" "120", attr "height" (n (max 26.0 (sn.y1 - sn.y0 + 8.0))) ] []
+        , svg "title" [] [ HH.text (bandTip nd) ]
+        ]
+    | otherwise = []
+  bandTip nd = case nd.id of
+    "g:delay" -> "Magnetite: click (or press E) for the effects' settings"
+    "g:reverb" -> "Celestine: click (or press E) for the effects' settings"
+    "g:mix" -> "The Geode mix: click for the Mixer"
+    _ -> nd.name <> ": click to " <> (if String.contains (String.Pattern "muted") nd.note then "unmute" else "mute")
 
   -- The store's sign: a database cylinder, 16 by 22.
   cylinder x y =

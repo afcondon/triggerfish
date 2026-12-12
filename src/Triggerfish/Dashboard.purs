@@ -60,6 +60,7 @@ import Halogen.Query.Event (eventListener)
 import Web.HTML (window)
 import Web.HTML.Window as Window
 import Web.UIEvent.KeyboardEvent (KeyboardEvent)
+import Vetula.SvgCoord (isFormField)
 import Web.UIEvent.KeyboardEvent as KE
 import Web.UIEvent.KeyboardEvent.EventTypes as KET
 import Triggerfish.Flow as Flow
@@ -195,6 +196,12 @@ type State =
   -- the Geode mixer (Triggerfish.Geode.Mixer), when open: the stored mix,
   -- and the last meter frame from each page that sounds Geode
   , mixerOpen :: Boolean
+  -- the effects' settings over the chart (a click on an effect's box, or E)
+  , fxOpen :: Boolean
+  -- the level each Geode send had when a click on the band turned it off,
+  -- by "synth/delay", "synth/reverb" or "delay/reverb": a click turns it
+  -- back on at that level. For this session only.
+  , sendLevels :: Map String Number
   , mix :: Mix.Mix
   , meters :: Array Mixer.Heard
   -- the Vetula routing last written to the stage (`vetula/routing`)
@@ -286,6 +293,8 @@ data Action
   | RigRestart String
   | RigControl String String
   | SynthsStored
+  | Band FlowView.BandClick
+  | OpenFx Boolean
   | RigGroup String
   | ConfirmDown Boolean
   | SetLens FlowView.Lens
@@ -303,7 +312,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -407,7 +416,15 @@ handleAction = case _ of
   TempoStored -> do
     mfree <- liftEffect Tempo.load
     for_ mfree \free -> H.modify_ \s -> s { freeTempo = free, tempo = if s.locked then s.tempo else free }
-  KeyDown ke | KE.key ke == "Escape" -> H.modify_ _ { armed = Nothing, peeked = Nothing }
+  KeyDown ke | KE.key ke == "Escape" -> H.modify_ _ { armed = Nothing, peeked = Nothing, fxOpen = false }
+  -- E: the effects' settings, over the chart (not while typing in a field,
+  -- and not with a modifier, which the tempo keys use)
+  KeyDown ke | (KE.key ke == "e" || KE.key ke == "E") && not (KE.altKey ke || KE.ctrlKey ke || KE.metaKey ke) -> do
+    typing <- liftEffect (isFormField (KE.toEvent ke))
+    st <- H.get
+    unless (typing || st.mixerOpen || isJust st.matrix) do
+      liftEffect $ preventDefault (KE.toEvent ke)
+      handleAction (OpenFx (not st.fxOpen))
   KeyDown ke -> for_ (Tempo.hotkey ke) \d -> do
     liftEffect $ preventDefault (KE.toEvent ke)
     handleAction (BumpTempo d)
@@ -687,6 +704,46 @@ handleAction = case _ of
     when (Object.isEmpty st.geodePanels) do
       panels <- liftAff (attempt GeodePanels.load)
       for_ panels \ps -> H.modify_ _ { geodePanels = ps }
+  OpenFx b -> do
+    H.modify_ _ { fxOpen = b }
+    st <- H.get
+    when (b && Object.isEmpty st.geodePanels) do
+      panels <- liftAff (attempt GeodePanels.load)
+      for_ panels \ps -> H.modify_ _ { geodePanels = ps }
+
+  -- The Geode band on the chart: a line toggles what it carries, a box mutes
+  -- its synth, an effect's box opens the effects' settings, the mix's the
+  -- Mixer.
+  Band click -> do
+    st <- H.get
+    case click of
+      FlowView.BandBox "g:mix" -> handleAction OpenMixer
+      FlowView.BandBox "g:delay" -> handleAction (OpenFx true)
+      FlowView.BandBox "g:reverb" -> handleAction (OpenFx true)
+      FlowView.BandBox id -> for_ (stripPrefix (Pattern "g:") id) \name -> handleAction (EditMix (Mix.ToggleMute name))
+      FlowView.BandLine "g:delay" "g:reverb" ->
+        toggleLevel "delay/reverb" st.mix.delayToReverb (handleAction <<< EditMix <<< Mix.SetDelayToReverb)
+      FlowView.BandLine "g:delay" "g:mix" -> handleAction (EditMix (Mix.ToggleReturnMute Mix.Delay))
+      FlowView.BandLine "g:reverb" "g:mix" -> handleAction (EditMix (Mix.ToggleReturnMute Mix.Reverb))
+      FlowView.BandLine from to -> for_ (stripPrefix (Pattern "g:") from) \name -> case to of
+        "g:mix" -> handleAction (EditMix (Mix.ToggleMute name))
+        "g:delay" -> send name Mix.Delay
+        "g:reverb" -> send name Mix.Reverb
+        _ -> pure unit
+    where
+    send name b = do
+      st <- H.get
+      let s = Mix.strip name st.mix
+      toggleLevel (name <> "/" <> Mix.sendKey b) (if b == Mix.Delay then s.sends.delay else s.sends.reverb)
+        (handleAction <<< EditMix <<< Mix.SetSend name b)
+    -- off keeps the level it had; on brings it back, or −12 dB the first time
+    toggleLevel key db set = do
+      st <- H.get
+      if db > Mix.minDb then do
+        H.modify_ _ { sendLevels = Map.insert key db st.sendLevels }
+        set Mix.minDb
+      else set (fromMaybe (-12.0) (Map.lookup key st.sendLevels))
+
   CloseMixer -> do
     H.modify_ _ { mixerOpen = false }
     liftEffect (Route.writeHash "")
@@ -922,6 +979,8 @@ geodeBand st =
       { name: g.name, firmware: firmwareLabel g.firmware, mute: (Mix.strip g.name st.mix).mute
       , reverb: Mix.sendGain st.mix g.name Mix.Reverb, delay: Mix.sendGain st.mix g.name Mix.Delay }
   , delayToReverb: Mix.delayToReverbGain st.mix
+  , delayReturn: Mix.returnGain st.mix Mix.Delay
+  , reverbReturn: Mix.returnGain st.mix Mix.Reverb
   }
 
 flowChart :: forall m. State -> H.ComponentHTML Action () m
@@ -932,7 +991,7 @@ flowChart st =
           FlowView.Storage -> [ storageStrip ]
           FlowView.Flowing -> []) <>
     [ HH.div [ cls ("flow-chart" <> if st.allVoices then " all-voices" else "") ]
-        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
+        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle, band: Band } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
             ( Flow.flow
                 { mode: st.mode
                 , table: chartTable st
@@ -954,11 +1013,26 @@ flowChart st =
                 }
             )
         ]
-    , HH.div [ cls "flow-foot" ]
+    ] <> fxPanel <>
+    [ HH.div [ cls "flow-foot" ]
         [ FlowView.key { toggle: KeyToggle, hover: KeyHover, all: KeyAll } { hidden: st.hidden, keyHot: st.keyHot }
         ]
     ])
   where
+  -- The effects' settings over the chart: Magnetite's and Celestine's, as
+  -- the Mixer has them (a click on an effect's box, or E; Esc closes).
+  fxPanel
+    | st.fxOpen =
+        [ HH.aside [ cls "fx-panel", HP.attr (AttrName "aria-label") "The Geode effects' settings" ]
+            [ HH.div [ cls "fx-head" ]
+                [ HH.span_ [ HH.text "Effects" ]
+                , HH.span [ cls "fx-keys" ] [ HH.text "E or Esc to close" ]
+                , HH.button [ cls "btn small", HE.onClick \_ -> OpenFx false, HP.title "Close (E or Esc)" ] [ HH.text "×" ]
+                ]
+            , Mixer.effects { mix: st.mix, panels: st.geodePanels, onEdit: EditMix }
+            ]
+        ]
+    | otherwise = []
   -- Every machine, for the chart's dock and its fish.
   dock = machines <#> \m ->
     let heard = Map.lookup m.slot st.heard

@@ -177,8 +177,9 @@ type Flow = { nodes :: Array Node, links :: Array Link, synths :: Array GeodeSyn
 -- | A synth as the mix has it: its sends as gains, 0 to 1 (0 is off).
 type GeodeSynth = { name :: String, firmware :: String, mute :: Boolean, reverb :: Number, delay :: Number }
 
--- | The band's inputs: every synth, and the delay's send into the reverb.
-type GeodeMix = { synths :: Array GeodeSynth, delayToReverb :: Number }
+-- | The band's inputs: every synth, the delay's send into the reverb, and
+-- | each return's gain (0 when muted).
+type GeodeMix = { synths :: Array GeodeSynth, delayToReverb :: Number, delayReturn :: Number, reverbReturn :: Number }
 
 -- | A Geode synth's node.
 synthId :: String -> String
@@ -566,26 +567,33 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks <> ban
     { from, to, signal, machine, streams: 1, broken: 0, wires: [], notes: [], waiting: 0, control, bone: false, voice: Nothing, gain: 1.0 }
 
   -- The band, from the synths the streams reach: each one's dry line into
-  -- the mix and its sends, the delay into the reverb, the returns, and the
-  -- mix to your ears. A send at 0 is not drawn; one below full is fainter.
+  -- the mix and both its sends, the delay into the reverb, the returns, and
+  -- the mix to your ears. Every send is drawn, on or off, since a click on
+  -- it is how it is turned on (AC, 2026-12-12): at its gain as the ribbon's
+  -- opacity, 0 drawn as a ghost. A muted synth's lines are all at 0: post-
+  -- fader, nothing of it reaches the effects either.
   fed = inp.geode.synths # filter \g -> Array.any (\l -> l.to == synthId g.name) links
-  bandLinks = audio <> (if null audio then [] else [ band "g:mix" "ears" 1.0 "the page's mix, through its limiter" ])
+  bandLinks
+    | null fed = []
+    | otherwise = synthOut <> effects <> [ band "g:mix" "ears" 1.0 "the page's mix, through its limiter" ]
     where
-    audio = synthOut <> delayOut <> reverbOut
     synthOut = fed # concatMap \g ->
-      [ band (synthId g.name) "g:mix" (if g.mute then 0.0 else 1.0) (if g.mute then "muted" else "dry") ]
-        <> sendTo g "g:delay" g.delay "send to the delay"
-        <> sendTo g "g:reverb" g.reverb "send to the reverb"
-    sendTo g to gain what = if gain <= 0.0 || g.mute then [] else [ band (synthId g.name) to gain what ]
-    into id = Array.any (\l -> l.to == id) synthOut
-    delayOut
-      | into "g:delay" =
-          [ band "g:delay" "g:mix" 1.0 "Magnetite's return" ]
-            <> (if inp.geode.delayToReverb > 0.0 then [ band "g:delay" "g:reverb" inp.geode.delayToReverb "the delay's echoes into the reverb" ] else [])
-      | otherwise = []
-    reverbOut
-      | into "g:reverb" || Array.any (\l -> l.to == "g:reverb") delayOut = [ band "g:reverb" "g:mix" 1.0 "Celestine's return" ]
-      | otherwise = []
+      let on x = if g.mute then 0.0 else x
+      in
+        [ band (synthId g.name) "g:mix" (on 1.0) (if g.mute then "muted: click to unmute" else "dry: click to mute the synth")
+        , band (synthId g.name) "g:delay" (on g.delay) (sendText "delay" g.delay g.mute)
+        , band (synthId g.name) "g:reverb" (on g.reverb) (sendText "reverb" g.reverb g.mute)
+        ]
+    effects =
+      [ band "g:delay" "g:reverb" inp.geode.delayToReverb (sendText "reverb, from the delay" inp.geode.delayToReverb false)
+      , band "g:delay" "g:mix" inp.geode.delayReturn (returnText "Magnetite" inp.geode.delayReturn)
+      , band "g:reverb" "g:mix" inp.geode.reverbReturn (returnText "Celestine" inp.geode.reverbReturn)
+      ]
+    sendText to gain muted
+      | muted = "send to the " <> to <> ": silent while its synth is muted"
+      | gain <= 0.0 = "send to the " <> to <> ": off, click to turn it on"
+      | otherwise = "send to the " <> to <> ": on, click to turn it off"
+    returnText fx gain = fx <> "'s return: " <> (if gain <= 0.0 then "muted, click to unmute" else "click to mute")
     band from to gain what = (plain from to Audio "geode" false) { gain = gain, wires = [ what ] }
 
   ids = nub (concatMap (\l -> [ l.from, l.to ]) (links <> loopLinks <> quantLinks <> makesLinks <> bandLinks))

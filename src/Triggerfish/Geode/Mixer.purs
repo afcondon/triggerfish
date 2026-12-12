@@ -15,6 +15,7 @@ module Triggerfish.Geode.Mixer
   ( Env
   , Heard
   , view
+  , effects
   ) where
 
 import Prelude
@@ -60,7 +61,7 @@ view env =
                 [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) ([ "synth", "level", "", "" ] <> map (\b -> "→ " <> sendLabel b) allSends <> [ "meter" ])) ]
                 , HH.tbody_ (map synthRow env.synths <> map returnRow allSends <> [ masterRow ])
                 ]
-            , HH.div [ cls "geode-effects" ] (map effectPanel allSends)
+            , effects { mix: env.mix, panels: env.panels, onEdit: env.onEdit }
             , HH.div [ cls "geode-pages" ] pages
             ]
         ]
@@ -116,6 +117,23 @@ view env =
                , HH.button [ HE.onClick \_ -> env.onEdit (SetMaster 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
       ] <> map (\_ -> HH.td_ []) allSends <> [ HH.td_ [ meter (fromMaybe 0.0 (maximum (map _.frame.master fresh))) ] ])
   -- a Geode effect's patch, under its return; the browser's own has none
+  pages
+    | null fresh = [ HH.p [ cls "matrix-hint" ] [ HH.text "No page is sounding Geode just now." ] ]
+    | otherwise = map pageLine fresh
+  pageLine h =
+    HH.p [ cls "matrix-hint" ]
+      [ HH.text (h.frame.page <> ": out " <> peakText h.frame.master
+          <> (if h.frame.reduction < -0.1 then ", the limiter pulling down " <> show (round1 (negate h.frame.reduction)) <> " dB" else ", the limiter idle")) ]
+  fader db change =
+    HH.input [ HP.type_ HP.InputRange, HP.min minDb, HP.max maxDb, HP.step (HP.Step 0.5), HP.value (show db)
+             , HP.title "level, in dB", HE.onValueInput \t -> change (fromMaybe db (Number.fromString t)) ]
+
+-- | The two effects' settings, Magnetite's and Celestine's, as the Mixer
+-- | shows them under its table and the flow chart's effects panel shows them
+-- | on its own (a click on an effect's box, or E).
+effects :: forall w i. { mix :: Mix, panels :: Panels, onEdit :: MixEdit -> i } -> HH.HTML w i
+effects env = HH.div [ cls "geode-effects" ] (map effectPanel allSends)
+  where
   effectPanel b =
     let rt = returnOf b env.mix
         all = paramsNamed (effectKey b) env.panels
@@ -134,16 +152,6 @@ view env =
          , HH.td [ cls "val" ] [ HH.text (maybe "default" (Rack.readout p) value) ]
          , HH.td_ [ HH.button [ cls "clear", HE.onClick \_ -> env.onEdit (ClearEffectParam b p.name), HP.title "back to the firmware's own value", HP.disabled (value == Nothing) ] [ HH.text "\x00d7" ] ]
          ]
-  pages
-    | null fresh = [ HH.p [ cls "matrix-hint" ] [ HH.text "No page is sounding Geode just now." ] ]
-    | otherwise = map pageLine fresh
-  pageLine h =
-    HH.p [ cls "matrix-hint" ]
-      [ HH.text (h.frame.page <> ": out " <> peakText h.frame.master
-          <> (if h.frame.reduction < -0.1 then ", the limiter pulling down " <> show (round1 (negate h.frame.reduction)) <> " dB" else ", the limiter idle")) ]
-  fader db change =
-    HH.input [ HP.type_ HP.InputRange, HP.min minDb, HP.max maxDb, HP.step (HP.Step 0.5), HP.value (show db)
-             , HP.title "level, in dB", HE.onValueInput \t -> change (fromMaybe db (Number.fromString t)) ]
 
 sendText :: Number -> String
 sendText db = if db <= minDb then "off" else dbText db
