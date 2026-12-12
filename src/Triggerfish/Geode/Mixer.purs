@@ -29,7 +29,7 @@ import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode.Firmware (firmwareLabel)
 import Foreign.Object as Object
-import Triggerfish.Geode.Mix (Mix, MeterFrame, MixEdit(..), allSends, dbOfGain, effectKey, effectLabel, hostOwnedEffectParams, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
+import Triggerfish.Geode.Mix (Mix, MeterFrame, MixEdit(..), Send(..), allSends, dbOfGain, effectKey, effectLabel, hostOwnedEffectParams, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
 import Triggerfish.Geode.Panels (Panels, ParamSpec, paramsNamed)
 import Triggerfish.Geode.Rack as Rack
 import Triggerfish.Geode.Synth (Synth)
@@ -55,7 +55,7 @@ view env =
   HH.div [ cls "matrix-card page geode-mixer" ]
         [ HH.div [ cls "matrix-scroll" ]
             [ HH.p [ cls "matrix-hint" ]
-                [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), and its sends to the reverb and the delay, taken after its fader. Each effect hears its sends in mono and returns in stereo, wet only, into the master, then a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
+                [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), and its sends to the reverb and the delay, taken after its fader. Each effect hears its sends in mono and returns in stereo, wet only, into the master; the delay's return can also send its echoes into the reverb. Then a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
             , HH.table [ cls "sheet" ]
                 [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) ([ "synth", "level", "", "" ] <> map (\b -> "→ " <> sendLabel b) allSends <> [ "meter" ])) ]
                 , HH.tbody_ (map synthRow env.synths <> map returnRow allSends <> [ masterRow ])
@@ -93,7 +93,18 @@ view env =
           , HH.td [ cls "db" ] [ HH.text (dbText rt.levelDb) ]
           , HH.td_ [ HH.button [ cls (if rt.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleReturnMute b) ] [ HH.text (if rt.mute then "muted" else "mute") ]
                    , HH.span [ cls "engine" ] [ HH.text (effectLabel b) ] ]
-          ] <> map (\_ -> HH.td_ []) allSends <> [ HH.td_ [ meter (peakIn _.returns (sendKey b)) ] ])
+          ] <> map (feedCell b) allSends <> [ HH.td_ [ meter (peakIn _.returns (sendKey b)) ] ])
+  -- the delay's return, into the reverb: the one return that sends
+  feedCell from to = case from, to of
+    Delay, Reverb ->
+      let db = env.mix.delayToReverb
+      in HH.td [ cls "send" ]
+           [ HH.input [ HP.type_ HP.InputRange, HP.min minDb, HP.max 0.0, HP.step (HP.Step 0.5), HP.value (show db)
+                      , HP.title ("the delay's echoes into the reverb, after the delay's return: " <> sendText db)
+                      , HE.onValueInput \t -> env.onEdit (SetDelayToReverb (fromMaybe db (Number.fromString t))) ]
+           , HH.span [ cls "db" ] [ HH.text (sendText db) ]
+           ]
+    _, _ -> HH.td_ []
   masterRow =
     HH.tr [ cls "master" ]
       ([ HH.th_ [ HH.text "master" ]

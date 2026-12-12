@@ -246,6 +246,7 @@ applyMix = Ref.read state.master >>= traverse_ \m -> do
     b <- Mix.bus m l.synth.name
     Mix.setBusGain m b (Mix.busGain mix { name: l.synth.name, voices: l.synth.voices })
     for_ Mix.allSends \send -> Mix.setSendGain m b send (Mix.sendGain mix l.synth.name send)
+  Mix.setDelayToReverb m (Mix.delayToReverbGain mix)
   for_ Mix.allSends \send -> do
     Mix.setReturnGain m send (Mix.returnGain mix send)
     loaded <- Mix.hasEffect m send

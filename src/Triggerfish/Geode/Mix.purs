@@ -25,6 +25,9 @@
 -- | choices for a few hours on 2026-12-12; AC kept these two, to keep it
 -- | simple.)
 -- |
+-- | The delay's return also sends to the reverb, after its fader, so the
+-- | echoes can sit in the plate; off until it is raised.
+-- |
 -- | Each effect has a patch: its params by name, as `firmwares.js` lists
 -- | them, set over the firmware's own values; a param taken out of the
 -- | patch goes back to the value the firmware started with. Its `tempo` is the
@@ -69,6 +72,8 @@ module Triggerfish.Geode.Mix
   , busGain
   , sendGain
   , returnGain
+  , delayToReverbGain
+  , setDelayToReverb
   , masterGain
   , newMaster
   , setLimiter
@@ -145,6 +150,8 @@ type Mix =
   , strips :: Object Strip
   , reverb :: Return
   , delay :: Return
+  -- the delay's return into the reverb, in dB; off at `minDb`
+  , delayToReverb :: Number
   }
 
 data MixEdit
@@ -155,6 +162,7 @@ data MixEdit
   | ToggleReturnMute Send
   | SetEffectParam Send String Number
   | ClearEffectParam Send String
+  | SetDelayToReverb Number
   | SetMaster Number
   | ToggleLimiter
 
@@ -182,6 +190,7 @@ type Stored =
   , strips :: Object Strip
   , reverb :: StoredReturn
   , delay :: StoredReturn
+  , delayToReverb :: Number
   }
 
 foreign import loadImpl :: Number -> Effect Stored
@@ -244,6 +253,7 @@ applyEdit e mix = case e of
   SetSend name send db -> withStrip name \s -> s { sends = setSend send (clamp minDb 0.0 db) s.sends }
   SetReturn send db -> withReturn send _ { levelDb = clamp minDb maxDb db }
   ToggleReturnMute send -> withReturn send \rt -> rt { mute = not rt.mute }
+  SetDelayToReverb db -> mix { delayToReverb = clamp minDb 0.0 db }
   SetEffectParam send name v -> withReturn send \rt -> rt { patch = Object.insert name v rt.patch }
   ClearEffectParam send name -> withReturn send \rt -> rt { patch = Object.delete name rt.patch }
   SetMaster db -> mix { masterDb = clamp minDb maxDb db }
@@ -279,6 +289,10 @@ sendGain mix name send =
   let db = sendOf send (strip name mix)
   in if db <= minDb then 0.0 else gainOfDb db
 
+-- | The delay's return into the reverb: off at `minDb`.
+delayToReverbGain :: Mix -> Number
+delayToReverbGain mix = if mix.delayToReverb <= minDb then 0.0 else gainOfDb mix.delayToReverb
+
 -- | A bus's return into the master.
 returnGain :: Mix -> Send -> Number
 returnGain mix send =
@@ -307,6 +321,11 @@ foreign import attachEffectImpl :: forall p. Master -> String -> Instrument p ->
 foreign import hasEffectImpl :: Master -> String -> Effect Boolean
 foreign import applyEffectParamsImpl :: Master -> String -> Array String -> Object Number -> Effect Unit
 foreign import setTempoImpl :: Master -> Number -> Effect Unit
+foreign import setDelayToReverbImpl :: Master -> Number -> Effect Unit
+
+-- | The gain of the delay's return into the reverb's bus.
+setDelayToReverb :: Master -> Number -> Effect Unit
+setDelayToReverb = setDelayToReverbImpl
 foreign import connectImpl :: forall p. Instrument p -> Bus -> Effect Unit
 foreign import startMetersImpl :: Master -> Effect Unit
 

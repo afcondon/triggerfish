@@ -45,6 +45,7 @@ export const loadImpl = (off) => () => {
   return {
     masterDb: num(raw.masterDb, 0), limiter: raw.limiter !== false, strips,
     reverb: returnOf(raw.reverb), delay: returnOf(raw.delay),
+    delayToReverb: num(raw.delayToReverb, off),
   };
 };
 
@@ -106,7 +107,11 @@ export const masterImpl = (ctx) => () => {
     gain.connect(meter);
     returns[key] = { sum, effect: null, gain, analyser: meter };
   }
-  const master = { ctx, input, limiter, analyser, limited: true, buses: new Map(), returns, timer: null, lastLoud: false };
+  // the delay's return into the reverb, after its fader: echoes in the plate
+  const delayToReverb = new GainNode(ctx, { gain: 0 });
+  returns.delay.gain.connect(delayToReverb);
+  delayToReverb.connect(returns.reverb.sum);
+  const master = { ctx, input, limiter, analyser, limited: true, buses: new Map(), returns, delayToReverb, timer: null, lastLoud: false };
   return master;
 };
 
@@ -138,6 +143,8 @@ export const applyEffectParamsImpl = (master) => (key) => (hostOwned) => (params
     if (g.instrument.get(name) !== v) g.instrument.set(name, v);
   }
 };
+
+export const setDelayToReverbImpl = (master) => (g) => () => glide(master.delayToReverb.gain, g, master.ctx);
 
 export const setTempoImpl = (master) => (bpm) => () => {
   master.tempo = bpm;
