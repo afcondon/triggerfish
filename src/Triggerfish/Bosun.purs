@@ -21,6 +21,9 @@ module Triggerfish.Bosun
   , Outcome(..)
   , outcome
   , restartTip
+  , Button(..)
+  , buttonOf
+  , verbOf
   ) where
 
 import Prelude
@@ -28,7 +31,7 @@ import Prelude
 import Bosun.Protocol.State (StateDoc, readState)
 import Data.Array (find, sortWith)
 import Data.Either (Either(..))
-import Data.Maybe (Maybe(..), maybe)
+import Data.Maybe (Maybe(..), isJust, maybe)
 import Data.Nullable (Nullable, toMaybe)
 import Data.Foldable (lookup)
 import Data.Tuple (Tuple(..))
@@ -37,7 +40,13 @@ import Effect.Aff (Aff, makeAff, nonCanceler)
 
 -- | `since`: when it last changed state (Unix ms). A restart that worked moves
 -- | it, or `restarts`; Bosun's "ok" alone does not say a process moved.
-type Service = { id :: String, state :: String, restarts :: Int, gaveUp :: Boolean, since :: Number }
+-- | `parked`: someone stopped it, and Bosun keeps it down until it is
+-- | relaunched. `waitingOn`: the service it depends on, which is not up; it
+-- | starts when that one is (Bosun d4e101d).
+type Service =
+  { id :: String, state :: String, restarts :: Int, fails :: Int, gaveUp :: Boolean, since :: Number
+  , parked :: Boolean, waitingOn :: Maybe String
+  }
 
 -- | `desired` is the group's own wish (`up` once raised, `down` while held).
 type Health = { desired :: String, phase :: String, services :: Array Service }
@@ -63,11 +72,13 @@ healthOf doc =
   , phase: doc.phase
   , services: sortWith _.id (doc.services <#> \(Tuple id status) ->
       case lookup id doc.supervision of
-        Just row -> { id, state: status, restarts: row.restarts, gaveUp: row.gaveUp, since: row.lastTransitionAt }
-        Nothing -> { id, state: status, restarts: 0, gaveUp: false, since: 0.0 })
+        Just row ->
+          { id, state: status, restarts: row.restarts, fails: row.fails, gaveUp: row.gaveUp, since: row.lastTransitionAt
+          , parked: row.parked == Just true, waitingOn: row.waitingOn }
+        Nothing -> { id, state: status, restarts: 0, fails: 0, gaveUp: false, since: 0.0, parked: false, waitingOn: Nothing })
   }
 
--- | A `/control` verb (`restart`, `spawn`, `stop`, `up`, `down`), for one
+-- | A `/control` verb (`restart`, `park`, `spawn`, `stop`, `up`, `down`), for one
 -- | service or ("") the group. True when Bosun accepted it.
 control :: String -> String -> Aff Boolean
 control verb service = makeAff \done -> do
@@ -82,7 +93,7 @@ derive instance Eq Lamp
 
 lampOf :: Service -> Lamp
 lampOf s
-  | s.gaveUp = Down
+  | s.gaveUp || s.parked = Down
   | s.state == "running" || s.state == "ready" = Up
   | s.state == "starting" || s.state == "in-backoff" || s.state == "restarting" = Coming
   | otherwise = Down
@@ -138,6 +149,31 @@ outcome now h a = case a.before, find (\s -> s.id == a.service) (maybe [] _.serv
   Just b, Just s | s.restarts /= b.restarts || s.since /= b.since -> Moved
   _, _ | now - a.at > 20000.0 -> NothingMoved
   _, _ -> Waiting
+
+-- | What can be asked of a service from its lamp. A service that waits on
+-- | another has none: it starts when that one is up.
+-- |
+-- | - `Relaunch`: parked, or given up. Bosun's `restart` launches it again
+-- |   with its tries renewed, and unparks it.
+-- | - `Park`: not up and being tried again (Bosun's retries, on hardware
+-- |   that is not there). Bosun stops it and keeps it down.
+-- | - `Restart`: up; the restart there has always been.
+data Button = Relaunch | Park | Restart
+
+derive instance Eq Button
+
+buttonOf :: Service -> Maybe Button
+buttonOf s
+  | isJust s.waitingOn = Nothing
+  | s.parked || s.gaveUp = Just Relaunch
+  | lampOf s == Up = Just Restart
+  | otherwise = Just Park
+
+-- | The `/control` verb a button posts.
+verbOf :: Button -> String
+verbOf = case _ of
+  Park -> "park"
+  _ -> "restart"
 
 -- | What a restart costs, said before it is pressed.
 restartTip :: String -> String

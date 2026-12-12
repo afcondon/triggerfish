@@ -283,6 +283,7 @@ data Action
   | SetLimulusEngine String
   | LimulusEngineChanged String
   | RigRestart String
+  | RigControl String String
   | RigGroup String
   | ConfirmDown Boolean
   | SetLens FlowView.Lens
@@ -479,7 +480,10 @@ handleAction = case _ of
     -- drum-gate breakout must be applied again after a power cycle
     when (before.portsRead && not (hasFh2 before.ports) && hasFh2 ns) do
       handleAction (Heal "fh2" "fh2-daemon")
-      handleAction (RigRestart "fh2-drumkit")
+      -- the drum kit starts by itself once the daemon is up, if it waits on
+      -- it (Bosun d4e101d); relaunched only if it gave up or was parked
+      let drumkit = find (\sv -> sv.id == "fh2-drumkit") (maybe [] _.services before.bosun)
+      when (maybe true (\sv -> isNothing sv.waitingOn) drumkit) (handleAction (RigRestart "fh2-drumkit"))
     stored <- liftEffect RStore.load
     when (isNothing stored) do
       let t = RM.defaultTableFor ns
@@ -546,14 +550,17 @@ handleAction = case _ of
       liftAff (delay (Milliseconds 6000.0))
       sendRig ("selene-reapply " <> socket)
 
-  -- Restart one daemon. What happened is read from /state, not the reply.
-  RigRestart id -> do
+  RigRestart id -> handleAction (RigControl "restart" id)
+
+  -- Restart, relaunch or park one daemon. What happened is read from
+  -- /state, not the reply.
+  RigControl verb id -> do
     now <- liftEffect dateNow
     st <- H.get
     let before = find (\sv -> sv.id == id) (maybe [] _.services st.bosun)
     H.modify_ _ { now = now, asked = [ { service: id, at: now, before } ] <> filter (\a -> a.service /= id) st.asked }
     void $ H.fork do
-      _ <- liftAff (Bosun.control "restart" id)
+      _ <- liftAff (Bosun.control verb id)
       handleAction BosunPoll
 
   RigGroup verb -> do
@@ -905,7 +912,7 @@ flowChart st =
           FlowView.Storage -> [ storageStrip ]
           FlowView.Flowing -> []) <>
     [ HH.div [ cls ("flow-chart" <> if st.allVoices then " all-voices" else "") ]
-        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigRestart, engine: SetLimulusEngine, loop: LoopToggle } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
+        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
             ( Flow.flow
                 { mode: st.mode
                 , table: chartTable st
@@ -1036,7 +1043,7 @@ deviceLamps st = es9 <> fh2
         in [ device "fh2" (if on then Bosun.Up else Bosun.Down) "Web MIDI · the FH-2's port"
                (if on then "the FH-2 is on USB" else "the FH-2 is not on USB") ]
     | otherwise = []
-  device node lp title caption = { node, lamp: lp, title, service: Nothing, label: "", caption, canRestart: false, tip: "" }
+  device node lp title caption = { node, lamp: lp, title, service: Nothing, label: "", caption, button: Nothing, tip: "" }
 
 -- | Bosun's word on every daemon, at each place it stands on the chart
 -- | (`Bosun.placesOf`): its state, or how its last restart went.
@@ -1057,12 +1064,26 @@ serviceLamp st node sv =
       else if Just sv.id == nodeName node then ""
       else sv.id
   , caption: case askedOf st sv.id of
-      Just Bosun.Waiting -> "restarting…"
+      Just Bosun.Waiting -> "asked…"
       Just Bosun.NothingMoved -> "Bosun said yes, but nothing moved"
       _ -> stateText st sv
-  , canRestart: maybe false (\h -> h.desired == "up") st.bosun && askedOf st sv.id /= Just Bosun.Waiting
-  , tip: Bosun.restartTip sv.id
+  , button: Bosun.buttonOf sv <#> \b ->
+      { verb: Bosun.verbOf b, glyph: glyphOf b
+      , live: maybe false (\h -> h.desired == "up") st.bosun && askedOf st sv.id /= Just Bosun.Waiting }
+  , tip: maybe "" (buttonTip sv.id) (Bosun.buttonOf sv)
   }
+
+glyphOf :: Bosun.Button -> String
+glyphOf = case _ of
+  Bosun.Park -> "‖"
+  _ -> "↻"
+
+-- | What a lamp's button does, said before it is pressed.
+buttonTip :: String -> Bosun.Button -> String
+buttonTip id = case _ of
+  Bosun.Restart -> "Restart " <> id <> ". " <> Bosun.restartTip id
+  Bosun.Relaunch -> "Relaunch " <> id <> ": Bosun tries it again, with its tries renewed." <> (if id == "fh2-daemon" then " Power the FH-2 on first." else "")
+  Bosun.Park -> "Park " <> id <> ": stop trying it now. Bosun keeps it down until it is relaunched here."
 
 -- | A daemon's state, its restarts, and the doctor's word on its control
 -- | socket where it has one (Bosun can say it runs, not that it answers).
@@ -1077,9 +1098,14 @@ nodeName = case _ of
   _ -> Nothing
 
 stateText :: State -> Bosun.Service -> String
-stateText st sv = sv.state <> (if sv.gaveUp then ", gave up" else "")
+stateText st sv = status <> (if sv.gaveUp then ", gave up" else "")
   <> (if sv.restarts > 0 then " · " <> show sv.restarts <> " restart" <> (if sv.restarts == 1 then "" else "s") else "")
   <> (if maybe false (elem sv.id <<< RigChecks.refusing) st.doctor then " · its socket does not answer" else "")
+  where
+  status
+    | sv.parked = "parked"
+    | Just on <- sv.waitingOn = "waiting on " <> on
+    | otherwise = sv.state
 
 -- | How the last restart asked of a service went, if one was asked.
 askedOf :: State -> String -> Maybe Bosun.Outcome
@@ -1152,9 +1178,11 @@ xrayStrip st = case st.bosun of
     let l = serviceLamp st "" sv
     in
       HH.span [ cls "xray-chip" ]
-        [ HH.span [ cls ("xray-st" <> lampCls l.lamp), HP.title l.title ] [ HH.text (sv.id <> " · " <> l.caption) ]
-        , HH.button [ cls "btn small", HP.disabled (not l.canRestart), HP.title (Bosun.restartTip sv.id), HE.onClick \_ -> RigRestart sv.id ] [ HH.text "↻" ]
-        ]
+        ( [ HH.span [ cls ("xray-st" <> lampCls l.lamp), HP.title l.title ] [ HH.text (sv.id <> " · " <> l.caption) ] ]
+          <> case l.button of
+            Just b -> [ HH.button [ cls "btn small", HP.disabled (not b.live), HP.title l.tip, HE.onClick \_ -> RigControl b.verb sv.id ] [ HH.text b.glyph ] ]
+            Nothing -> []
+        )
   lampCls = case _ of
     Bosun.Up -> " up"
     Bosun.Coming -> " coming"

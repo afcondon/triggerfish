@@ -15,6 +15,7 @@ module Triggerfish.Flow.View
   , Patch
   , Dock
   , DaemonLamp
+  , LampButton
   , Lens(..)
   ) where
 
@@ -55,8 +56,9 @@ type Handlers i =
   , port :: String -> i, cable :: String -> String -> i
   , play :: String -> Boolean -> i
   , peek :: String -> i
-  -- | a daemon's ↻, in the X-ray: restart it (by Bosun's service id)
-  , restart :: String -> i
+  -- | a daemon's button, in the X-ray: a Bosun `/control` verb (`restart`,
+  -- | `park`) and the service id
+  , restart :: String -> String -> i
   -- | Limulus's engine picked on its node: "architeuthis" or "ghci"
   , engine :: String -> i
   -- | a loop's starfish clicked: its machine, its mark's number, and whether
@@ -68,12 +70,15 @@ type Handlers i =
 -- | (`service`), or the rig doctor's on a device (no service, so no
 -- | restart). `label`: what it is to this node, said before its state (""
 -- | when the node's own name says it); `caption`: its state as the X-ray prints it; `tip`: what a
--- | restart costs; `canRestart`: false while the group is held or a restart
--- | is already on its way.
+-- | restart costs; `button`: what can be asked of it (`verb`, the glyph
+-- | drawn, `live` false while the group is held or a request is on its way),
+-- | or Nothing when nothing can (a service waiting on another).
 type DaemonLamp =
   { node :: String, lamp :: Lamp, title :: String
-  , service :: Maybe String, label :: String, caption :: String, canRestart :: Boolean, tip :: String
+  , service :: Maybe String, label :: String, caption :: String, button :: Maybe LampButton, tip :: String
   }
+
+type LampButton = { verb :: String, glyph :: String, live :: Boolean }
 
 -- | Every machine, for the dock: the ones not on the chart (closed, or open
 -- | with nothing routed) stand under the flowing ones, and a closed one is
@@ -862,18 +867,18 @@ chartOf on hot live f =
         txt = if l.label == "" then l.caption else l.label <> " · " <> l.caption
       in
         svg "g" [ attr "class" "xlamp" ]
-          ( (case l.service of
-              Just sv ->
+          ( (case l.service, l.button of
+              Just sv, Just b ->
                 [ svg "g"
-                    ( [ attr "class" ("restart" <> if l.canRestart then "" else " off"), attr "role" "button" ]
-                        <> (if l.canRestart then [ attr "tabindex" "0", HE.onClick \_ -> on.restart sv ] else [])
+                    ( [ attr "class" ("restart" <> if b.live then "" else " off"), attr "role" "button" ]
+                        <> (if b.live then [ attr "tabindex" "0", HE.onClick \_ -> on.restart b.verb sv ] else [])
                     )
                     [ svg "rect" [ attr "class" "hit", attr "x" (n (x + dir * 6.0 - 7.0)), attr "y" (n (yk - 10.0)), attr "width" "14", attr "height" "13" ] []
-                    , label "rs" (x + dir * 6.0) (yk + 0.5) "middle" "↻"
-                    , svg "title" [] [ HH.text (if l.canRestart then "Restart " <> sv <> ". " <> l.tip else l.title) ]
+                    , label "rs" (x + dir * 6.0) (yk + 0.5) "middle" b.glyph
+                    , svg "title" [] [ HH.text (if b.live then l.tip else l.title) ]
                     ]
                 ]
-              Nothing -> [])
+              _, _ -> [])
             <>
               [ label "sub" (x + dir * 16.0) yk anchor txt
               , svg "title" [] [ HH.text l.title ]
