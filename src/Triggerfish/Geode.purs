@@ -99,7 +99,7 @@ import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
 import Reef.Voices (Action(..), Voices)
 import Reef.Voices as RV
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit)
 import Triggerfish.Geode.Mix (Master)
 import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Synth (Synth)
@@ -150,6 +150,8 @@ realise = case _ of
   -- a Rings note is V/OCT above its tonic: two octaves either side of it
   Galena -> rings (GA.paramName Galena.Note) (GA.paramName Galena.StrumPatched) (GA.paramName Galena.Tonic)
   Calcite -> rings (GA.paramName Calcite.VOct) (GA.paramName Calcite.StrumPatched) (GA.paramName Calcite.Tonic)
+  -- a kit's note is which pads it strikes: any MIDI note, set nothing
+  ObsidianKit -> { lo: 0, hi: 127, setup: [], driven: [] }
   where
   plaits lo hi driven = { lo, hi, setup: [], driven }
   rings pitch strum tonic =
@@ -371,6 +373,7 @@ load ctx s = case s.firmware of
   Mica -> named (Proxy :: Proxy (Named "mica"))
   Galena -> named (Proxy :: Proxy (Named "galena"))
   Calcite -> named (Proxy :: Proxy (Named "calcite"))
+  ObsidianKit -> named (Proxy :: Proxy (Named "obsidian-kit"))
   where
   named :: forall f. IsSymbol f => Proxy (Named f) -> Aff Module
   named p = do
@@ -395,8 +398,20 @@ play name n = do
   for_ (Synth.find name xs) \s -> Ref.read state.live >>= \live -> case Map.lookup name live of
     Nothing -> ensure s
     Just l -> case l.rack of
-      Ready modules -> strike modules l n
+      Ready modules
+        | isKit s.firmware -> for_ (Array.head modules) \m -> hit m n
+        | otherwise -> strike modules l n
       _ -> pure unit
+
+-- | A kit's note: its pads with that key struck, at the note's time. No
+-- | voice is chosen and no note-off sent (the kit ignores them), and the
+-- | note is never nudged, since a pad matches its key exactly.
+hit :: Module -> Note -> Effect Unit
+hit m n = do
+  ctx <- context
+  Seconds now <- GA.currentTime ctx
+  let at = now + 0.01 + max 0.0 n.delayMs / 1000.0
+  m.noteOn (toNumber (clamp 0 127 n.note)) (toNumber (clamp 0 127 n.velocity) / 127.0) (At (Seconds at))
 
 -- | Ask reef which voice takes the note, then hold it on that module from
 -- | its start to its end. Reef's clock is this context's, in ms.

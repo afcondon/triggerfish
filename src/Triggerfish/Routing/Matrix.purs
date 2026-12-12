@@ -348,11 +348,11 @@ view grid env =
       , HH.tbody_ (map row rows)
       ]
   colHead c =
-    HH.th ([ cls ("col" <> (if c.missing then " missing" else "") <> (if focused c || env.sheet == Just c.key then " focus" else "") <> (if hasSheet c.key then " has-sheet" else ""))
+    HH.th ([ cls ("col" <> (if c.missing then " missing" else "") <> (if focused c || sheetIs c.key then " focus" else "") <> (if hasSheet c.key then " has-sheet" else ""))
            , HP.title (if c.key == voiceKey then "the voice a head plays when nothing else reaches it: " <> env.browserVoice.title <> " \x00b7 click for the next voice" else if c.key == continuoAll then "Continuo: open its instruments and mixer" else if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
            <> (if c.key == voiceKey then [ HE.onClick \_ -> env.onCycleVoice ]
                else if c.key == continuoAll then [ HE.onClick \_ -> env.onGrid Hosted ]
-               else if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if env.sheet == Just c.key then Nothing else Just c.key) ] else []))
+               else if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if sheetIs c.key then Nothing else Just c.key) ] else []))
       [ HH.span [ cls "lab" ]
           [ HH.b_ [ HH.text c.name ]
           , HH.small_ [ HH.text (headSub c) ]
@@ -473,7 +473,9 @@ view grid env =
     Hosted, _ -> HH.div [ cls "matrix-sheet" ] [ mixer ]
     _, Just key
       | key == newSynthKey -> Rack.newSheet { onEdit: env.onSynth, onClose: env.onSheet Nothing } env.synths
-      | Just s <- synthOf key -> Rack.sheet { onEdit: env.onSynth, onClose: env.onSheet Nothing } env.geodePanels s
+      | Just s <- synthOf key ->
+          Rack.sheet { onEdit: env.onSynth, onClose: env.onSheet Nothing }
+            (\n -> env.onSheet (Just ("geode:" <> s.name <> "@" <> show n))) (kitPadOf key) env.geodePanels s
     _, Just key -> sheet key
     _, Nothing -> pickDetails
   pickDetails = case env.pick of
@@ -638,7 +640,13 @@ view grid env =
   num r field v = HH.td_ [ numIn r field v ]
   numIn r field v =
     HH.input [ cls "num", HP.value (show v), HE.onValueChange \t -> env.onEdits [ SetField r.src r.i field t ] ]
-  synthOf key = Str.stripPrefix (Pattern "geode:") key >>= \n -> Synth.find n env.synths
+  -- the open sheet is this column's, whichever kit pad it is on
+  sheetIs k = map (Str.takeWhile (_ /= Str.codePointFromChar '@')) env.sheet == Just k
+  -- a kit's sheet carries its chosen pad: `geode:<name>@<pad>`
+  synthOf key = Str.stripPrefix (Pattern "geode:") key >>= \n -> Synth.find (Str.takeWhile (_ /= Str.codePointFromChar '@') n) env.synths
+  kitPadOf key = case Str.split (Pattern "@") key of
+    [ _, p ] -> fromMaybe 1 (Int.fromString p)
+    _ -> 1
   hasSheet key = key == newSynthKey || maybe false (const true) (synthOf key) || key == "sample" || Str.take 7 key == "rample:" || (grid == Drums && isMidiKey key)
   isMidi = case _ of
     RM.DMidi _ -> true

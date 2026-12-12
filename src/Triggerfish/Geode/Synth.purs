@@ -39,7 +39,7 @@ import Effect (Effect)
 import Foreign.Object (Object)
 import Foreign.Object as Object
 import Reef.Voices (Assign(..), Instrument, Overflow(..), geodePlaits, geodeRings)
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule, isKit)
 
 -- | Every param the synth sets, by name.
 type Patch = Object Number
@@ -67,7 +67,7 @@ defaultSynths = allFirmwares <#> \f -> newSynth (firmwareKey f) f
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
 newSynth name f =
-  { name, firmware: f, voices: 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f }
+  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f }
 
 -- | A firmware's starting patch: only what differs from the firmware's own
 -- | defaults. Obsidian starts on the yellow bank's Tine (bank 3, slot 3).

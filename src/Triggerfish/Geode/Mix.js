@@ -194,7 +194,12 @@ export const setBusGainImpl = (master) => (bus) => (g) => () => glide(bus.gain.g
 export const setSendGainImpl = (master) => (bus) => (key) => (g) => () => glide(bus.sends[key].gain, g, master.ctx);
 
 // geode-web's INTERFACE.md: `i.node` is an ordinary AudioNode, two channels out
-export const connectImpl = (instrument) => (bus) => () => { instrument.node.connect(bus.gain); };
+// Every output the module has: one for most firmwares, four for a kit, whose
+// pads each choose one. All into the synth's one bus for now, so the whole
+// kit is heard whichever outputs its pads are on.
+export const connectImpl = (instrument) => (bus) => () => {
+  for (let k = 0; k < instrument.node.numberOfOutputs; k++) instrument.node.connect(bus.gain, k);
+};
 
 // ── the meters ───────────────────────────────────────────────────────────────
 

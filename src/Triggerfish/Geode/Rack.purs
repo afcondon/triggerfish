@@ -18,18 +18,20 @@ module Triggerfish.Geode.Rack
 
 import Prelude
 
-import Data.Array (filter, find, length, mapWithIndex, null, partition, range)
+import Data.Array (filter, find, length, mapWithIndex, null, partition, range, (!!))
 import Data.Array as Array
 import Data.Int (floor, round)
-import Data.Maybe (Maybe(..), fromMaybe, isNothing, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Data.Number as Number
 import Data.Number.Format (fixed, toStringWith)
+import Data.String as String
 import Foreign.Object as Object
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary)
+import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit)
+import Reef.Balistes.Kit (canonKit, laneNote)
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
@@ -66,9 +68,50 @@ newName f xs = fromMaybe base (find free ([ base ] <> map (\i -> base <> "-" <> 
 
 type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: i }
 
--- | The sheet for one synth.
-sheet :: forall w i. Callbacks i -> Panels -> Synth -> HH.HTML w i
-sheet cb panels s =
+-- | The sheet for one synth. A kit's shows one pad at a time: `pad` (from
+-- | 1), chosen with `onPad`.
+sheet :: forall w i. Callbacks i -> (Int -> i) -> Int -> Panels -> Synth -> HH.HTML w i
+sheet cb onPad pad panels s
+  | isKit s.firmware = kitSheet cb onPad pad panels s
+  | otherwise = synthSheet cb panels s
+
+-- | A kit's sheet: its sixteen pads, named for the Balistes lanes whose
+-- | notes strike them by default, then the chosen pad's own patch, then the
+-- | kit's gain. Every value is a param of the one module (`pad3.decay`).
+kitSheet :: forall w i. Callbacks i -> (Int -> i) -> Int -> Panels -> Synth -> HH.HTML w i
+kitSheet cb onPad pad panels s =
+  let
+    params = paramsOf s.firmware panels
+    prefix = "pad" <> show pad <> "."
+    padParams = filter (\p -> isJust (String.stripPrefix (String.Pattern prefix) p.name)) params
+    kitParams = filter (\p -> isNothing (String.stripPrefix (String.Pattern "pad") p.name)) params
+    padName n = maybe ("pad " <> show n) _.name (canonKit !! (n - 1))
+    keyOf n = maybe (laneNote (n - 1)) round (Object.lookup ("pad" <> show n <> ".key") s.patch)
+  in
+    HH.div [ cls "matrix-sheet geode-sheet" ]
+      [ HH.div [ cls "who" ]
+          [ HH.text (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> " ×16)")
+          , HH.button [ cls "sheet-close", HE.onClick \_ -> cb.onClose ] [ HH.text "done" ]
+          ]
+      , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware <> ". A Balistes lane strikes the pad with its note; hats in one choke group cut each other.") ]
+      , HH.div [ cls "geode-pads", HP.attr (HH.AttrName "role") "group", HP.attr (HH.AttrName "aria-label") "The kit's pads" ]
+          ( range 1 16 <#> \n ->
+              HH.button
+                [ cls (if n == pad then "on" else ""), HE.onClick \_ -> onPad n
+                , HP.title ("pad " <> show n <> " · struck by note " <> show (keyOf n))
+                ]
+                [ HH.text (padName n) ]
+          )
+      , if null padParams then HH.p [ cls "matrix-hint" ] [ HH.text "The kit's params come from /geode/firmwares.js, which this page could not read." ]
+        else HH.table [ cls "geode-patch" ] (map (row cb s) padParams)
+      , if null kitParams then HH.text ""
+        else HH.table [ cls "geode-patch kit-wide" ] (map (row cb s) kitParams)
+      , HH.div [ cls "geode-pool" ]
+          [ HH.button [ cls "remove", HE.onClick \_ -> cb.onEdit (RemoveSynth s.name), HP.title "remove this kit: routes to it stay, shown as missing, until you remove them" ] [ HH.text "remove kit" ] ]
+      ]
+
+synthSheet :: forall w i. Callbacks i -> Panels -> Synth -> HH.HTML w i
+synthSheet cb panels s =
   let
     owned = Geode.hostOwned s.firmware
     params = filter (\p -> not (p.name `Array.elem` owned)) (paramsOf s.firmware panels)
