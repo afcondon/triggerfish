@@ -15,7 +15,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 </head>
 <body>
-  <!-- Per-load cache-bust: static-httpd sends no Cache-Control. -->
-  <script>document.write('<script src="selene.js?v=' + Date.now() + '"><\/script>');</script>
+  <!-- ?v= is the bundle's hash, stamped by `make` (scripts/stamp.mjs) -->
+  <script src="selene.js?v=dev"></script>
 </body>
 </html>

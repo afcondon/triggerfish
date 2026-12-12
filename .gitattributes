@@ -1,0 +1,4 @@
+# Bundle stamps (?v=<hash>, scripts/stamp.mjs) are committed as v=dev;
+# `make` sets up the filter.
+public/*.html filter=jsstamp
+public/*/index.html filter=jsstamp

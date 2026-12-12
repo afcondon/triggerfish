@@ -2,7 +2,7 @@
 # every page stale until `make` rebuilds them all.
 PAGES = Odonus:odonus Melichthys:melichthys Vetula:vetula Balistes:balistes Selene:selene Dashboard:dashboard Conspicillum:conspicillum
 
-.PHONY: bundles gpl-free
+.PHONY: bundles gpl-free stamp
 bundles: gpl-free
 	@touch .bundle-start
 	spago build
@@ -16,6 +16,16 @@ bundles: gpl-free
 	@n=0; for f in $(foreach p,$(PAGES),public/$(lastword $(subst :, ,$(p))).js); do \
 	  [ $$f -nt .bundle-start ] || { echo "✗ STALE: $$f was not rewritten by this build"; exit 1; }; n=$$((n+1)); \
 	done; echo "✓ $$n bundles fresh"
+	@$(MAKE) --no-print-directory stamp
+
+# Each page asks for its bundle at an address carrying the bundle's hash
+# (scripts/stamp.mjs), so a browser keeps an unchanged bundle and fetches a
+# rebuilt one, behind any server, with or without caching headers. The stamps
+# stay out of git: the jsstamp clean filter (.gitattributes) commits them as
+# v=dev, so a build leaves `git status` clean.
+stamp:
+	@git config filter.jsstamp.clean "sed -E 's/(\.js\?v=)[0-9a-f]{10}\"/\1dev\"/g'"
+	@node scripts/stamp.mjs --root public public/*.html public/*/index.html
 
 # The static sites at trigger-fish.app (docs/kb/plans/vetula-one-surface.md):
 # one per app that makes music with no rig, staged beside the apex site in
@@ -41,6 +51,7 @@ static-apps: gpl-free
 	  cp public/$$f.html $$d/index.html; \
 	  perl -0pi -e 's#<head>#<head>\n  <!-- the web build: reach for nothing on the visitor machine unasked (Triggerfish.Web) -->\n  <script>window.TRIGGERFISH_WEB = true;</script>#' $$d/index.html; \
 	  cp public/halogen-widgets.css public/favicon.svg $$d/; \
+	  node scripts/stamp.mjs $$d/index.html || exit 1; \
 	  echo "✓ $$d"; \
 	done
 
