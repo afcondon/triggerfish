@@ -67,6 +67,7 @@ module Triggerfish.Geode
   , warm
   , refresh
   , hostOwned
+  , followTempo
   ) where
 
 import Prelude
@@ -75,6 +76,7 @@ import Data.Array (elem, find, replicate, (!!))
 import Data.Array as Array
 import Data.Either (Either(..))
 import Data.Int (toNumber)
+import Data.Number (abs)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe)
@@ -188,6 +190,8 @@ type State =
   , master :: Ref (Maybe Master)
   -- the send buses whose Geode effect has been asked for, by key
   , effects :: Ref (Array String)
+  -- the tempo the page's clock last said, for the effects that sync to it
+  , tempo :: Ref (Maybe Number)
   , synths :: Ref (Maybe (Array Synth))
   , live :: Ref (Map String Live)
   }
@@ -197,9 +201,10 @@ state = unsafePerformEffect ado
   context <- Ref.new Nothing
   master <- Ref.new Nothing
   effects <- Ref.new []
+  tempo <- Ref.new Nothing
   synths <- Ref.new Nothing
   live <- Ref.new Map.empty
-  in { context, master, effects, synths, live }
+  in { context, master, effects, tempo, synths, live }
 
 -- | The shared context (48 kHz, as the firmwares' time constants require),
 -- | made on first use and resumed if the browser suspended it.
@@ -224,6 +229,7 @@ master = Ref.read state.master >>= case _ of
     ctx <- context
     m <- Mix.newMaster ctx
     Ref.write (Just m) state.master
+    Ref.read state.tempo >>= traverse_ (Mix.setTempo m)
     applyMix
     Mix.startMeters m
     Mix.onChange applyMix
@@ -243,9 +249,19 @@ applyMix = Ref.read state.master >>= traverse_ \m -> do
     for_ Mix.allSends \send -> Mix.setSendGain m b send (Mix.sendGain mix l.synth.name send)
   for_ Mix.allSends \send -> do
     Mix.setReturnGain m send (Mix.returnGain mix send)
-    let engine = (Mix.returnOf send mix).engine
-    inPlace <- Mix.useEffect m send engine
-    when (engine == Mix.Geode && not inPlace) (loadEffect m send)
+    let rt = Mix.returnOf send mix
+    inPlace <- Mix.useEffect m send rt.engine
+    Mix.applyEffectParams m send rt.params
+    when (rt.engine == Mix.Geode && not inPlace) (loadEffect m send)
+
+-- | The tempo this page's clock runs at (Link's, with the rig up). Call it as
+-- | the clock reports; only a change reaches the effects.
+followTempo :: Number -> Effect Unit
+followTempo bpm = do
+  last <- Ref.read state.tempo
+  unless (map (\t -> abs (t - bpm) < 0.01) last == Just true) do
+    Ref.write (Just bpm) state.tempo
+    Ref.read state.master >>= traverse_ \m -> Mix.setTempo m bpm
 
 -- | Load a send bus's Geode effect, once, and put it in place when it comes.
 -- | If it cannot load, the bus keeps the browser's own effect.

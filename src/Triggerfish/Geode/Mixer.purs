@@ -21,13 +21,16 @@ import Prelude
 import Data.Array (null)
 import Data.Array as Array
 import Data.Foldable (maximum)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Number as Number
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode.Firmware (firmwareLabel)
-import Triggerfish.Geode.Mix (Engine(..), Mix, MeterFrame, MixEdit(..), Send(..), allSends, dbOfGain, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
+import Foreign.Object as Object
+import Triggerfish.Geode.Mix (Engine(..), Mix, MeterFrame, MixEdit(..), Send(..), allSends, dbOfGain, geodeFirmware, hostOwnedEffectParams, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
+import Triggerfish.Geode.Panels (Panels, ParamSpec, paramsNamed)
+import Triggerfish.Geode.Rack as Rack
 import Triggerfish.Geode.Synth (Synth)
 
 -- | A page's last meter frame, and when it came (ms).
@@ -38,6 +41,7 @@ type Env i =
   , synths :: Array Synth
   , heard :: Array Heard
   , now :: Number
+  , panels :: Panels
   , onEdit :: MixEdit -> i
   , onClose :: i
   }
@@ -61,6 +65,7 @@ view env =
                 [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) ([ "synth", "level", "", "" ] <> map (\b -> "→ " <> sendLabel b) allSends <> [ "meter" ])) ]
                 , HH.tbody_ (map synthRow env.synths <> map returnRow allSends <> [ masterRow ])
                 ]
+            , HH.div [ cls "geode-effects" ] (Array.mapMaybe effectPanel allSends)
             , HH.div [ cls "geode-pages" ] pages
             ]
         ]
@@ -107,6 +112,24 @@ view env =
                    [ HH.text (if env.mix.limiter then "limiter on" else "limiter off") ]
                , HH.button [ HE.onClick \_ -> env.onEdit (SetMaster 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
       ] <> map (\_ -> HH.td_ []) allSends <> [ HH.td_ [ meter (fromMaybe 0.0 (maximum (map _.frame.master fresh))) ] ])
+  -- a Geode effect's patch, under its return; the browser's own has none
+  effectPanel b =
+    let rt = returnOf b env.mix
+        params = Array.filter (\p -> not (p.name `Array.elem` hostOwnedEffectParams)) (paramsNamed (geodeFirmware b) env.panels)
+    in if rt.engine /= Geode then Nothing
+       else Just $ HH.details [ cls "geode-effect", HP.prop (HH.PropName "open") true ]
+         [ HH.summary_ [ HH.text (engineLabel b Geode <> ", the " <> sendLabel b <> (if b == Delay then ": its tempo is the page's clock's" else "")) ]
+         , if null params then HH.p [ cls "matrix-hint" ] [ HH.text "Its params come from /geode/firmwares.js, which this page could not read." ]
+           else HH.table [ cls "geode-patch" ] (map (paramRow b rt.params) params)
+         ]
+  paramRow b patch (p :: ParamSpec) =
+    let value = Object.lookup p.name patch
+    in HH.tr [ cls (if value == Nothing then "unset" else "set") ]
+         [ HH.th [ HP.title p.name ] [ HH.text p.label ]
+         , HH.td_ [ Rack.control p value (env.onEdit <<< SetEffectParam b p.name) ]
+         , HH.td [ cls "val" ] [ HH.text (maybe "default" (Rack.readout p) value) ]
+         , HH.td_ [ HH.button [ cls "clear", HE.onClick \_ -> env.onEdit (ClearEffectParam b p.name), HP.title "back to the firmware's own value", HP.disabled (value == Nothing) ] [ HH.text "\x00d7" ] ]
+         ]
   pages
     | null fresh = [ HH.p [ cls "matrix-hint" ] [ HH.text "No page is sounding Geode just now." ] ]
     | otherwise = map pageLine fresh

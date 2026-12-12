@@ -871,6 +871,8 @@ dispatch = case _ of
               || not (null st.notes) || isJust st.playing
               || any RL.looping st.logbook.marks
               || any (inWindow <<< _.atMicros) st.logbook.marks
+        -- the Geode effects that sync (Magnetite) follow the clock's tempo
+        liftEffect (Geode.followTempo r.tempo)
         when moved $ H.modify_ \s -> s
           { nowMicros = now
           , clockTempo = r.tempo

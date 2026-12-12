@@ -457,6 +457,8 @@ handleAction = case _ of
         -- needed (`currentStep`).
         let moved = r.tempo /= st.clockTempo || r.locked /= st.clockLocked
               || r.bar /= st.clockBar || r.anchorCount /= st.anchorCount
+        -- the Geode effects that sync (Magnetite) follow the clock's tempo
+        liftEffect (Geode.followTempo r.tempo)
         when moved $ H.modify_ \s -> s
           { nowMicros = now
           , clockTempo = r.tempo

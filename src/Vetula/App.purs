@@ -145,6 +145,7 @@ import Vetula.Vary as Vary
 import Vetula.Spread (applyToNode, ghostRows, invertNode, nextBassTone, refootNode, spreadOfNode, toneAt)
 import Harmonia.OpenVoicing (at, dropAt, setTone, sounds) as OV
 import Vetula.Harmony (ChordNode, Kind(..), bassMidi, diatonicSevenths, diatonicTriads, keyX, latticeFamily, noteName, octaveShift, place, playNotes, scaleSet, triadNode, triadOn, voicingCandidates)
+import Triggerfish.Geode as Geode
 
 midiPortName :: String
 midiPortName = "IAC"
@@ -3183,6 +3184,8 @@ handleActionCore = case _ of
         unixMs <- liftEffect dateNow
         let offsetUs = (unixMs - nowMs) * 1000.0
         for_ (RL.recordLine "vetula" (_ + offsetUs) fresh) rigSend
+      -- the Geode effects that sync (Magnetite) follow the clock's tempo
+      liftEffect (Geode.followTempo tempo)
       H.modify_ \st2 -> st2
         { pulse = tick.index, voices = voices', clockTempo = tempo, tempo = round tempo
         , capture = st2.capture { logbook = Logbook.logAppend (nowMs * 1000.0) fresh st2.capture.logbook }

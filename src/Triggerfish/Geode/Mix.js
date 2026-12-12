@@ -10,7 +10,11 @@ const num = (x, d) => (typeof x === "number" && isFinite(x) ? x : d);
 // (the default) or the browser's own.
 const returnOf = (r) => {
   const o = r && typeof r === "object" ? r : {};
-  return { levelDb: num(o.levelDb, 0), mute: o.mute === true, geode: o.geode !== false };
+  const params = {};
+  if (o.params && typeof o.params === "object") {
+    for (const [k, v] of Object.entries(o.params)) if (typeof v === "number" && isFinite(v)) params[k] = v;
+  }
+  return { levelDb: num(o.levelDb, 0), mute: o.mute === true, geode: o.geode !== false, params: o.params ? params : null };
 };
 
 // `off` is the faders' floor: a send stored as nothing is off.
@@ -131,8 +135,31 @@ const plainDelay = (ctx) => {
 export const setReturnGainImpl = (master) => (key) => (g) => () => glide(master.returns[key].gain.gain, g, master.ctx);
 
 // A Geode effect loaded for a bus: kept, to be put in place by useEffect.
+// Its starting values are kept, so a param taken out of the patch can go back.
 export const attachEffectImpl = (master) => (key) => (instrument) => () => {
-  master.returns[key].geode = { input: instrument.node, output: instrument.node };
+  const initial = {};
+  for (const p of instrument.firmware.params) initial[p.name] = instrument.get(p.name);
+  master.returns[key].geode = { input: instrument.node, output: instrument.node, instrument, initial };
+  if (master.tempo !== undefined && "tempo" in initial) instrument.set("tempo", master.tempo);
+};
+
+// The patch onto the attached Geode effect; what it leaves out, back to the
+// starting value. Only what differs from the value last sent is sent.
+export const applyEffectParamsImpl = (master) => (key) => (hostOwned) => (params) => () => {
+  const g = master.returns[key].geode;
+  if (!g) return;
+  for (const [name, start] of Object.entries(g.initial)) {
+    if (hostOwned.includes(name)) continue;
+    const v = Object.prototype.hasOwnProperty.call(params, name) ? params[name] : start;
+    if (g.instrument.get(name) !== v) g.instrument.set(name, v);
+  }
+};
+
+export const setTempoImpl = (master) => (bpm) => () => {
+  master.tempo = bpm;
+  for (const r of Object.values(master.returns)) {
+    if (r.geode && "tempo" in r.geode.initial && r.geode.instrument.get("tempo") !== bpm) r.geode.instrument.set("tempo", bpm);
+  }
 };
 
 // Put the Geode effect (when asked and attached) or the plain one between the

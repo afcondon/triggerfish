@@ -10,6 +10,7 @@ module Triggerfish.Geode.Panels
   , Panels
   , load
   , paramsOf
+  , paramsNamed
   ) where
 
 import Prelude
@@ -58,5 +59,10 @@ load = map (map (map spec)) (toAffE loadImpl)
 
 paramsOf :: Firmware -> Panels -> Array ParamSpec
 paramsOf f ps = fromMaybe [] (Object.lookup (firmwareKey f) ps)
+
+-- | A firmware's params by its name in `firmwares.js`: the effects', which
+-- | are not synth firmwares.
+paramsNamed :: String -> Panels -> Array ParamSpec
+paramsNamed name ps = fromMaybe [] (Object.lookup name ps)
 
 foreign import loadImpl :: Effect (Promise (Object (Array Raw)))

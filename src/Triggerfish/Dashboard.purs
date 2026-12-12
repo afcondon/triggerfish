@@ -293,7 +293,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn, delay: Mix.defaultReturn }, meters: [], vetulaSent: Nothing
+      , matrix: Nothing, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -658,6 +658,11 @@ handleAction = case _ of
     mix <- liftEffect Mix.load
     synths <- liftEffect Synth.load
     H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = Nothing, meters = [] }
+    -- the effects' params, once: geode-web's table, from /geode/
+    st <- H.get
+    when (Object.isEmpty st.geodePanels) do
+      panels <- liftAff (attempt GeodePanels.load)
+      for_ panels \ps -> H.modify_ _ { geodePanels = ps }
   CloseMixer -> do
     H.modify_ _ { mixerOpen = false }
     liftEffect (Route.writeHash "")
@@ -778,7 +783,7 @@ render st =
           , onGrid: \g' -> OpenMatrix g' Nothing, onFold: FoldDrums, onClose: CloseMatrix
           , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
-    , if st.mixerOpen then Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, onEdit: EditMix, onClose: CloseMixer }
+    , if st.mixerOpen then Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
       else HH.text ""
     ]
 

@@ -12,6 +12,8 @@ module Triggerfish.Geode.Rack
   , newName
   , sheet
   , newSheet
+  , control
+  , readout
   ) where
 
 import Prelude
