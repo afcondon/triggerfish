@@ -36,11 +36,16 @@ module Triggerfish.Geode.Presets
 import Prelude
 
 import Data.Array as Array
-import Data.Maybe (Maybe(..), maybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.Tuple (Tuple)
+import Data.Tuple.Nested ((/\))
+import Foreign.Object as Object
+import Reef.Selene.Model (LfoWave(..))
+import Triggerfish.Geode.Modulation (Modulation, Source(..))
+import Triggerfish.Selene.EnvLibrary as Library
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
-import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareFromKey, firmwareKey)
-import Triggerfish.Geode.Modulation (Modulation)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Synth (Patch, Synth, defaultPatch)
 
@@ -80,10 +85,62 @@ remove f n = Array.filter (\p -> not (p.firmware == f && p.name == n))
 same :: Preset -> Preset -> Boolean
 same a b = a.firmware == b.firmware && a.name == b.name
 
--- | The presets shipped with Triggerfish: for now an `init` per firmware,
--- | the firmware's starting sound with nothing patched.
+-- | The presets shipped with Triggerfish: per firmware a clean `init`
+-- | (its starting sound, nothing patched), and for each synth a few
+-- | starters, each one idea of modulation on top of init.
+-- |
+-- | **Written, not heard** (2026-12-13): chosen from the params' names and
+-- | what the modules' manuals say they do, to be starting points to turn
+-- | from. They are meant to be replaced by AC's own sounds as they come.
+-- | The envelopes are Selene's starting shapes by name
+-- | (`Selene.EnvLibrary`), so they read the same on both pages.
 defaults :: Array Preset
-defaults = allFirmwares <#> \f -> { name: "init", firmware: f, patch: defaultPatch f, mod: Modulation.none }
+defaults = allFirmwares >>= \f -> [ preset f "init" [] Modulation.none ] <> starters f
+
+-- | A firmware's starting patch with a few params set over it.
+preset :: Firmware -> String -> Array (Tuple String Number) -> Modulation -> Preset
+preset f name extra m = { name, firmware: f, patch: Object.union (Object.fromFoldable extra) (defaultPatch f), mod: m }
+
+starters :: Firmware -> Array Preset
+starters = case _ of
+  Obsidian ->
+    [ preset Obsidian "pluck" [ "timbre" /\ 0.3, "decay" /\ 0.4 ]
+        (env 0 "pluck" # jack "timbre" (FromEnvelope 0) 0.6)
+    , preset Obsidian "swell" [ "timbre" /\ 0.2, "decay" /\ 0.8 ]
+        (env 0 "swell" # jack "timbre" (FromEnvelope 0) 0.7)
+    , preset Obsidian "slow drift" [ "morph" /\ 0.5 ]
+        (lfo 0 WaveSin true 0.25 0.25 # jack "morph" (FromLfo 0) 0.4)
+    , preset Obsidian "wobble" [ "harmonics" /\ 0.5 ]
+        (lfo 1 WaveTri false 0.5 0.5 # jack "harmonics" (FromLfo 1) (-0.3))
+    ]
+  Mica ->
+    [ preset Mica "strum" [ "decay" /\ 0.35 ]
+        (env 0 "pluck" # jack "timbre" (FromEnvelope 0) 0.5)
+    , preset Mica "slow drift" [ "morph" /\ 0.4 ]
+        (lfo 0 WaveSin true 0.125 0.25 # jack "morph" (FromLfo 0) 0.4)
+    , preset Mica "shifting voicings" []
+        (lfo 1 WaveRnd true 0.5 0.0 # jack "timbre" (FromLfo 1) 0.5)
+    ]
+  Galena ->
+    [ preset Galena "struck" [ "brightness" /\ 0.4, "damping" /\ 0.5 ]
+        (env 0 "pluck" # jack "brightness" (FromEnvelope 0) 0.5)
+    , preset Galena "slow drift" [ "position" /\ 0.3 ]
+        (lfo 0 WaveSin true 0.25 0.25 # jack "position" (FromLfo 0) 0.4)
+    ]
+  Calcite ->
+    [ preset Calcite "bloom" [ "brightness" /\ 0.3, "damping" /\ 0.7 ]
+        (env 0 "bloom" # jack "brightness" (FromEnvelope 0) 0.6)
+    , preset Calcite "slow drift" [ "position" /\ 0.3 ]
+        (lfo 0 WaveSin true 0.125 0.25 # jack "position" (FromLfo 0) 0.4)
+    ]
+  ObsidianKit -> []
+  where
+  env i shape = Modulation.none { envelopes = fromMaybe Modulation.none.envelopes (Array.updateAt i (starter shape) Modulation.none.envelopes) }
+  starter shape = maybe Modulation.defaultEnvelope (_.slot) (Array.find (\st -> st.name == shape) Library.starters)
+  lfo i w tempo rate spread =
+    let l = { slot: (Modulation.onlyWave w Modulation.defaultLfo.slot) { rate = rate }, tempo, spread }
+    in Modulation.none { lfos = fromMaybe Modulation.none.lfos (Array.updateAt i l Modulation.none.lfos) }
+  jack name src amount m = m { jacks = Object.insert name { source: src, amount } m.jacks }
 
 -- | A firmware's shipped presets back as they shipped, over any edits to
 -- | them. Presets of your own are kept.

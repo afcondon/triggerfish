@@ -40,7 +40,7 @@ runCenoteTests = do
   assert' "a knob moved reads edited" (map (Presets.edited lib) turned == [ true ])
   let jacked = applyEdit (SetJack "mica" "harmonics" (Just { source: FromEnvelope 0, amount: 1.0 })) chosen
   assert' "a jack added reads edited" (map (Presets.edited lib) jacked == [ true ])
-  assert' "save over keeps one of the name" (length (Presets.forFirmware Mica (Presets.put glass { patch = Object.empty } lib)) == 2)
+  assert' "save over keeps one of the name" (length (Presets.forFirmware Mica (Presets.put glass { patch = Object.empty } lib)) == length (Presets.forFirmware Mica lib))
   assert' "presets belong to their firmware" (isNothing (Presets.lookup Galena "glass" lib) && isJust (Presets.lookup Mica "glass" lib))
   assert' "a synth whose preset is gone is not edited" (not (Presets.edited lib (synth { preset = Just "nothing" })))
 
@@ -49,7 +49,7 @@ runCenoteTests = do
     (map _.patch (Presets.lookup Mica "init" (Presets.restoreDefaults Mica edits)) == Just Object.empty
       && isJust (Presets.lookup Mica "glass" (Presets.restoreDefaults Mica edits)))
   assert' "wipe leaves only the defaults, and only on its firmware"
-    (map _.name (Presets.forFirmware Mica (Presets.wipe Mica edits)) == [ "init" ]
+    (map _.name (Presets.forFirmware Mica (Presets.wipe Mica edits)) == map _.name (Presets.forFirmware Mica Presets.defaults)
       && length (Presets.wipe Mica edits) == length Presets.defaults)
   assert' "your own presets are counted for the wipe" (Presets.ownCount Mica edits == 1)
 

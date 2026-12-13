@@ -77,7 +77,6 @@ import Data.Either (Either(..))
 import Data.Int (toNumber)
 import Data.Int as Int
 import Effect.Random (random)
-import Control.Monad (join)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels

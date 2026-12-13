@@ -18,6 +18,7 @@ module Triggerfish.Geode.Modulation
   , Strike
   , none
   , defaultLfo
+  , onlyWave
   , defaultEnvelope
   , lfoCount
   , envelopeCount
@@ -77,6 +78,13 @@ defaultLfo =
   }
 
 -- | A pluck: quick up, down over half a second, no sustain.
+-- | A slot playing one shape at full swing, as Selene's shape buttons do.
+onlyWave :: LfoWave -> ModSlot -> ModSlot
+onlyWave w sl =
+  sl { wave = w, sin = amp WaveSin, sqr = amp WaveSqr, tri = amp WaveTri, saw = amp WaveSaw, rnd = amp WaveRnd, nse = amp WaveNse }
+  where
+  amp x = if x == w then 1.0 else 0.0
+
 defaultEnvelope :: EnvSlot
 defaultEnvelope = defaultEnvSlot { attack = 2, decay = 64, sustain = 0, release = 24, timeRange = 1 }
 

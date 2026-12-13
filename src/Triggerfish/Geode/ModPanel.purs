@@ -21,8 +21,9 @@ import Data.String as Str
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
-import Reef.Selene.Model (EnvSlot, LfoWave(..), ModSlot, lfoWaves, waveName)
+import Reef.Selene.Model (EnvSlot, lfoWaves, waveName)
 import Triggerfish.Geode.Modulation (Jack, Lfo, Source(..))
+import Triggerfish.Geode.Modulation as Modulation
 import Data.Tuple (Tuple(..), fst)
 import Foreign.Object as Object
 import Triggerfish.Geode.Rack (SynthEdit(..))
@@ -52,7 +53,7 @@ lfoCard onEdit s i l =
     , HH.p [ cls "patched" ] [ HH.text (patchedTo s (FromLfo i)) ]
     , HH.div [ cls "waves", HP.attr (HH.AttrName "role") "group", HP.attr (HH.AttrName "aria-label") "Shape" ]
         ( lfoWaves <#> \w ->
-            HH.button [ cls (if l.slot.wave == w then "on" else ""), HE.onClick \_ -> set (l { slot = only w l.slot }) ] [ HH.text (waveName w) ] )
+            HH.button [ cls (if l.slot.wave == w then "on" else ""), HE.onClick \_ -> set (l { slot = Modulation.onlyWave w l.slot }) ] [ HH.text (waveName w) ] )
     , slider "rate" (if l.tempo then "cycles a beat" else "Hz") 0.0 1.0 0.001 (rateToKnob l.slot.rate)
         (rateText l) \v -> set (l { slot = l.slot { rate = knobToRate v } })
     , HH.div [ cls "row" ]
@@ -65,13 +66,6 @@ lfoCard onEdit s i l =
     ]
   where
   set l' = onEdit (SetLfo s.name i l')
-
--- | A slot playing one shape at full swing, as Selene's shape buttons do.
-only :: LfoWave -> ModSlot -> ModSlot
-only w sl =
-  sl { wave = w, sin = amp WaveSin, sqr = amp WaveSqr, tri = amp WaveTri, saw = amp WaveSaw, rnd = amp WaveRnd, nse = amp WaveNse }
-  where
-  amp x = if x == w then 1.0 else 0.0
 
 -- | Rate on a log knob: 0.02 to 20 cycles (a second, or a beat).
 rateToKnob :: Number -> Number
