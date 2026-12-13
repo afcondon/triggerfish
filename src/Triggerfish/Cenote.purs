@@ -21,7 +21,9 @@ import Data.Foldable (foldl, for_)
 import Data.Int (round)
 import Effect (Effect)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
-import Effect.Aff (attempt)
+import Effect.Aff (Milliseconds(..), attempt, delay)
+import Data.Number as Number
+import Web.Event.Event (preventDefault)
 import Effect.Aff.Class (class MonadAff, liftAff)
 import Effect.Class (liftEffect)
 import Foreign.Object as Object
@@ -69,6 +71,12 @@ type State =
   -- how long a note from the keyboard holds, ms; and its octave
   , gateMs :: Number
   , octave :: Int
+  -- the synth beeping its C on the beat, to hear an edit as it is made; and
+  -- a count that ends a beeping loop when it moves on
+  , beeping :: Maybe String
+  , beepRun :: Int
+  -- the tempo the pages share, for the beeping
+  , bpm :: Number
   }
 
 data Action
@@ -86,11 +94,12 @@ data Action
   | Play String Int
   | SetGate Number
   | Octave Int
+  | Beep String
   | KeyDown KE.KeyboardEvent
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
-  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4 }
+  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0 }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction, initialize = Just Init }
   }
@@ -129,7 +138,9 @@ handleAction = case _ of
   -- the Magnetite on this page keeps the tempo the pages share
   TempoStored -> do
     bpm <- liftEffect Tempo.load
-    for_ bpm \t -> liftEffect (Geode.followTempo t)
+    for_ bpm \t -> do
+      liftEffect (Geode.followTempo t)
+      H.modify_ _ { bpm = t }
 
   -- `#mica` opens on Mica's chamber, on whichever tab holds it
   FromHash h -> do
@@ -195,6 +206,17 @@ handleAction = case _ of
     handleAction (Focus name)
     liftEffect (Geode.play name { note, velocity: 100, delayMs: 0.0, durMs: st.gateMs })
 
+  -- Beep: the keyboard's C, on the beat, until pressed again (or another
+  -- chamber's is). A note longer than a beat waits for as many beats as it
+  -- needs, so its release is heard before the next.
+  Beep name -> do
+    st <- H.get
+    let run = st.beepRun + 1
+    H.modify_ _ { beeping = if st.beeping == Just name then Nothing else Just name, beepRun = run }
+    when (st.beeping /= Just name) do
+      handleAction (Focus name)
+      void $ H.fork $ beepLoop name run
+
   SetGate ms -> H.modify_ _ { gateMs = ms }
   Octave d -> H.modify_ \st -> st { octave = clampOctave (st.octave + d) }
 
@@ -207,8 +229,22 @@ handleAction = case _ of
     when (plain && not typing) case KE.key ke of
       "z" -> handleAction (Octave (-1))
       "x" -> handleAction (Octave 1)
+      " " -> do
+        liftEffect (preventDefault (KE.toEvent ke))
+        for_ st.current \name -> unless (Array.any (\x -> x.name == name && isKit x.firmware) st.synths) (handleAction (Beep name))
       k -> for_ st.current \name -> for_ (findIndex (_ == k) pianoKeys) \i ->
         handleAction (Play name (keyNote st name i))
+
+beepLoop :: forall o m. MonadAff m => String -> Int -> H.HalogenM State Action () o m Unit
+beepLoop name run = do
+  st <- H.get
+  when (st.beepRun == run) do
+    let
+      beatMs = 60000.0 / st.bpm
+      beats = max 1.0 (Number.ceil ((st.gateMs + 100.0) / beatMs))
+    liftEffect (Geode.play name { note: 12 * (st.octave + 1), velocity: 100, delayMs: 0.0, durMs: st.gateMs })
+    liftAff (delay (Milliseconds (beats * beatMs)))
+    beepLoop name run
 
 -- | The note a keyboard key plays on a synth: for a kit, its pads in order
 -- | (the key row strikes pads 1 to 13); for a synth, a semitone each from C
@@ -287,12 +323,19 @@ gateText ms = if ms >= 1000.0 then show (ms / 1000.0) <> " s" else show (round m
 
 chamber :: forall m. State -> Synth -> H.ComponentHTML Action () m
 chamber st s =
+  let beeping = st.beeping == Just s.name in
   HH.section
     [ cls ("chamber" <> (if st.current == Just s.name then " current" else ""))
     , HP.id (chamberId s.name)
     , HE.onMouseDown \_ -> Focus s.name
     ]
     [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel s.firmware) ] ]
+    , if isKit s.firmware then HH.text "" else HH.div [ cls "beepbar" ]
+        [ HH.button
+            [ cls (if beeping then "beep on" else "beep"), HE.onClick \_ -> Beep s.name
+            , HP.title "beep the keyboard's C on the beat, to hear each edit as you make it (space bar)" ]
+            [ HH.text (if beeping then "■ beeping C" <> show (st.octave - 1) else "▶ beep C" <> show (st.octave - 1)) ]
+        ]
     , voices st s
     , keyboard st s
     -- a synth's LFOs and envelopes; a kit has none (AC, 2026-12-12)
