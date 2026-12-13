@@ -140,6 +140,13 @@
     .tw.amount, .tw.source { border-color: var(--ink); border-width: 2px; padding: 2px 5px; }
     .tw.src-env1 { box-shadow: inset 4px 0 #e08a2c; } .tw.src-env2 { box-shadow: inset 4px 0 #d4b52a; }
     .tw.src-lfo1 { box-shadow: inset 4px 0 #2c6fe0; } .tw.src-lfo2 { box-shadow: inset 4px 0 #9a3cd8; }
+    .presets { display: flex; align-items: center; gap: 6px; margin: -4px 0 10px; flex-wrap: wrap; }
+    .presets select { font: 12px var(--mono); }
+    .presets input.name { font: 12px var(--mono); width: 130px; padding: 2px 4px; }
+    .presets button { border: 1px solid var(--rule); background: var(--plate); padding: 2px 8px; font: 500 11px var(--mono); cursor: pointer; }
+    .presets button:disabled { opacity: .4; cursor: default; }
+    .presets .edited { font: 600 11px var(--mono); color: var(--reef); }
+    .presets .undo { border-color: var(--ink); }
   </style>
 </head>
 <body>

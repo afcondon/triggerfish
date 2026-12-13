@@ -35,7 +35,7 @@ import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmware
 import Reef.Balistes.Kit (canonKit, laneNote)
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
 import Triggerfish.Geode.Synth (Synth)
-import Triggerfish.Geode.Modulation (Jack, Lfo)
+import Triggerfish.Geode.Modulation (Jack, Lfo, Modulation)
 import Triggerfish.Geode.Modulation as Modulation
 import Reef.Selene.Model (EnvSlot)
 import Triggerfish.Geode.Synth as Synth
@@ -53,6 +53,8 @@ data SynthEdit
   | SetJack String String (Maybe Jack)
   | SetLfo String Int Lfo
   | SetEnvelope String Int EnvSlot
+  -- a whole sound at once: a preset chosen, or an undo
+  | UseSound String { patch :: Synth.Patch, mod :: Modulation, preset :: Maybe String }
 
 applyEdit :: SynthEdit -> Array Synth -> Array Synth
 applyEdit e xs = case e of
@@ -65,6 +67,7 @@ applyEdit e xs = case e of
   ClearParam n p -> on n \s -> s { patch = Object.delete p s.patch }
   SetJack n p j -> on n \s -> s { mod = s.mod { jacks = maybe (Object.delete p) (Object.insert p) j s.mod.jacks } }
   SetLfo n i l -> on n \s -> s { mod = s.mod { lfos = fromMaybe s.mod.lfos (Array.updateAt i l s.mod.lfos) } }
+  UseSound n snd -> on n _ { patch = snd.patch, mod = snd.mod, preset = snd.preset }
   SetEnvelope n i en -> on n \s -> s { mod = s.mod { envelopes = fromMaybe s.mod.envelopes (Array.updateAt i en s.mod.envelopes) } }
   where
   on n f = map (\s -> if s.name == n then f s else s) xs

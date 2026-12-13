@@ -55,6 +55,8 @@ type Synth =
   , patch :: Patch
   -- its LFOs and envelopes, and what they move (Cenote)
   , mod :: Modulation
+  -- the preset its sound came from (`Geode.Presets`), if any
+  , preset :: Maybe String
   }
 
 minVoices :: Int
@@ -71,7 +73,7 @@ defaultSynths = allFirmwares <#> \f -> newSynth (firmwareKey f) f
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
 newSynth name f =
-  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none }
+  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none, preset: Just "init" }
 
 -- | A firmware's starting patch: only what differs from the firmware's own
 -- | defaults. Obsidian starts on the yellow bank's Tine (bank 3, slot 3).
@@ -145,6 +147,8 @@ type Stored =
   , patch :: Patch
   -- absent before Cenote: read as nothing patched
   , mod :: Nullable Modulation.Stored
+  -- absent before presets
+  , preset :: Nullable String
   }
 
 -- | The stored synths, or the defaults when none are stored. A stored synth
@@ -166,6 +170,7 @@ load = map (maybe' defaultSynths (Array.mapMaybe decode) <<< toMaybe) loadImpl
       , overflow: fromMaybe StealOldest (overflowFromKey s.overflow)
       , patch: s.patch
       , mod: maybe Modulation.none Modulation.decode (toMaybe s.mod)
+      , preset: toMaybe s.preset
       }
 
 save :: Array Synth -> Effect Unit
@@ -174,7 +179,8 @@ save = saveImpl <<< map \s ->
    , assign: assignKey s.assign, overflow: overflowKey s.overflow, patch: s.patch
    -- untouched modulation stores as nothing, so a synth Cenote has not
    -- modulated stores as it did before
-   , mod: if s.mod == Modulation.none then null else notNull (Modulation.encode s.mod) } :: Stored)
+   , mod: if s.mod == Modulation.none then null else notNull (Modulation.encode s.mod)
+   , preset: maybe null notNull s.preset } :: Stored)
 
 foreign import loadImpl :: Effect (Nullable (Array Stored))
 foreign import saveImpl :: Array Stored -> Effect Unit

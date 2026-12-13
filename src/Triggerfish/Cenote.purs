@@ -20,7 +20,7 @@ import Data.Array as Array
 import Data.Foldable (foldl, for_)
 import Data.Int (round)
 import Effect (Effect)
-import Data.Maybe (Maybe(..), fromMaybe, isJust, maybe)
+import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Effect.Aff (Milliseconds(..), attempt, delay)
 import Data.Number as Number
 import Web.Event.Event (preventDefault)
@@ -42,6 +42,8 @@ import Triggerfish.Geode.Rack (SynthEdit(..))
 import Triggerfish.Geode.Rack as Rack
 import Triggerfish.Geode.ModPanel as ModPanel
 import Triggerfish.Geode.Twister as Tw
+import Triggerfish.Geode.Presets as Presets
+import Data.String as Str
 import Triggerfish.Geode.Modulation as Modulation
 import Helm.Twister as HT
 import Helm.Twister.Guard as Guard
@@ -86,6 +88,11 @@ type State =
   , beepRun :: Int
   -- the tempo the pages share, for the beeping
   , bpm :: Number
+  -- this browser's presets; the name typed for "save as"; and the sound a
+  -- chosen preset replaced, to take it back
+  , presets :: Array Presets.Preset
+  , presetName :: String
+  , undo :: Maybe { synth :: String, sound :: Presets.Sound }
   -- the Twister on its bank 4 (`Triggerfish.Geode.Twister`): the port, the
   -- synth it is showing, each encoder's mode, and what the device last said
   -- and was last shown
@@ -114,6 +121,12 @@ data Action
   | SetGate Number
   | Octave Int
   | Beep String
+  | PresetsStored
+  | ChoosePreset String String
+  | SavePreset String
+  | SaveAs String
+  | TypeName String
+  | Undo
   | TwisterMsg HT.TwisterMsg
   | TwisterOut Midi.MidiOut
   | Frame
@@ -121,7 +134,7 @@ data Action
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
-  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0
+  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0, presets: [], presetName: "", undo: Nothing
                   , twister: { out: Nothing, synth: Nothing, modes: Map.empty, heard: Map.empty, lit: Map.empty } }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction, initialize = Just Init }
@@ -140,6 +153,8 @@ handleAction = case _ of
     handleAction RoutingStored
     handleAction TempoStored
     liftEffect $ Synth.onChange (HS.notify listener SynthsStored)
+    handleAction PresetsStored
+    liftEffect $ Presets.onChange (HS.notify listener PresetsStored)
     liftEffect $ RStore.onChange (HS.notify listener RoutingStored)
     liftEffect $ Tempo.onChange (HS.notify listener TempoStored)
     win <- liftEffect window
@@ -271,6 +286,43 @@ handleAction = case _ of
 
   Frame -> paintTwister
 
+  PresetsStored -> do
+    lib <- liftEffect Presets.load
+    H.modify_ _ { presets = lib }
+
+  -- A preset replaces the sound wholesale, and the one it replaced is kept
+  -- for Undo. The Twister's encoders start again on their values.
+  ChoosePreset name pname -> do
+    st <- H.get
+    for_ (Synth.find name st.synths) \s -> for_ (Presets.lookup s.firmware pname st.presets) \p -> do
+      H.modify_ \x -> x
+        { undo = Just { synth: name, sound: Presets.soundOf s }
+        , twister = if x.twister.synth == Just name then x.twister { modes = Map.empty, heard = Map.empty } else x.twister
+        }
+      handleAction (EditSynth (UseSound name (Presets.presetSound p)))
+
+  SavePreset name -> do
+    st <- H.get
+    for_ (Synth.find name st.synths) \s -> for_ s.preset \pname ->
+      keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
+
+  SaveAs name -> do
+    st <- H.get
+    let pname = Str.trim st.presetName
+    for_ (Synth.find name st.synths) \s ->
+      when (pname /= "" && isNothing (Presets.lookup s.firmware pname st.presets)) do
+        keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
+        H.modify_ _ { presetName = "" }
+        handleAction (EditSynth (UseSound name ((Presets.soundOf s) { preset = Just pname })))
+
+  TypeName t -> H.modify_ _ { presetName = t }
+
+  Undo -> do
+    st <- H.get
+    for_ st.undo \u -> do
+      H.modify_ _ { undo = Nothing }
+      handleAction (EditSynth (UseSound u.synth u.sound))
+
   SetGate ms -> H.modify_ _ { gateMs = ms }
   Octave d -> H.modify_ \st -> st { octave = clampOctave (st.octave + d) }
 
@@ -288,6 +340,13 @@ handleAction = case _ of
         for_ st.current \name -> unless (Array.any (\x -> x.name == name && isKit x.firmware) st.synths) (handleAction (Beep name))
       k -> for_ st.current \name -> for_ (findIndex (_ == k) pianoKeys) \i ->
         handleAction (Play name (keyNote st name i))
+
+keepPreset :: forall o m. MonadAff m => Presets.Preset -> H.HalogenM State Action () o m Unit
+keepPreset p = do
+  st <- H.get
+  let lib = Presets.put p st.presets
+  liftEffect (Presets.save lib)
+  H.modify_ _ { presets = lib }
 
 -- | The encoders as the page stands: the current chamber's synth, or none
 -- | for a kit.
@@ -424,6 +483,7 @@ chamber st s =
     , HE.onMouseDown \_ -> Focus s.name
     ]
     [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel s.firmware) ] ]
+    , presetBar st s
     , if isKit s.firmware then HH.text "" else HH.div [ cls "beepbar" ]
         [ HH.button
             [ cls (if beeping then "beep on" else "beep"), HE.onClick \_ -> Beep s.name
@@ -503,3 +563,35 @@ twisterMap st s =
                   , HH.span [ cls "md" ] [ HH.text (Tw.modeLabel mode <> maybe "" (\j -> " · " <> Modulation.sourceLabel j.source) jack) ]
                   ] )
     ]
+
+-- | The chamber's preset: which one the sound came from, marked when it has
+-- | moved since, and what can be done about it.
+presetBar :: forall m. State -> Synth -> H.ComponentHTML Action () m
+presetBar st s =
+  let
+    mine = Presets.forFirmware s.firmware st.presets
+    current = s.preset >>= \n -> Presets.lookup s.firmware n st.presets
+    edited = Presets.edited st.presets s
+    typed = Str.trim st.presetName
+    taken = isJust (Presets.lookup s.firmware typed st.presets)
+  in
+    HH.div [ cls "presets" ]
+      ( [ HH.span [ cls "field" ] [ HH.text "preset" ]
+        , HH.select [ HE.onValueChange (ChoosePreset s.name), HP.title "choose a sound: every knob, LFO, envelope and jack is set as it was saved" ]
+            ( ( if isNothing current
+                  then [ HH.option [ HP.value "", HP.selected true, HP.disabled true ] [ HH.text (maybe "none" (_ <> " (gone)") s.preset) ] ]
+                  else [] )
+              <> (mine <#> \p -> HH.option [ HP.value p.name, HP.selected (s.preset == Just p.name) ] [ HH.text p.name ]) )
+        , if edited then HH.span [ cls "edited", HP.title "edited since it was chosen" ] [ HH.text "\x25CF edited" ] else HH.text ""
+        , HH.button [ HE.onClick \_ -> SavePreset s.name, HP.disabled (not edited), HP.title "keep this sound as the preset, over what it was" ] [ HH.text "save" ]
+        , HH.button [ HE.onClick \_ -> ChoosePreset s.name (fromMaybe "" s.preset), HP.disabled (not edited), HP.title "back to the preset as saved" ] [ HH.text "revert" ]
+        , HH.input [ HP.value st.presetName, HP.placeholder "new name", HE.onValueInput TypeName, cls "name" ]
+        , HH.button
+            [ HE.onClick \_ -> SaveAs s.name, HP.disabled (typed == "" || taken)
+            , HP.title (if taken then "that name is taken: choose another" else "keep this sound as a new preset") ]
+            [ HH.text "save as" ]
+        ]
+        <> case st.undo of
+             Just u | u.synth == s.name -> [ HH.button [ cls "undo", HE.onClick \_ -> Undo, HP.title "back to the sound before the preset was chosen" ] [ HH.text "undo" ] ]
+             _ -> []
+      )
