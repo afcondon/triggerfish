@@ -130,6 +130,16 @@
     .beepbar { margin: -4px 0 10px; }
     .beepbar .beep { border: 1px solid var(--rule); background: var(--plate); padding: 3px 10px; font: 600 11px var(--mono); cursor: pointer; }
     .beepbar .beep.on { background: var(--reef); color: var(--plate); border-color: var(--reef); }
+    /* the Twister's bank 4, as a map */
+    .twister { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 12px; }
+    .twgrid { display: grid; grid-template-columns: repeat(4, 118px); gap: 3px; }
+    .tw { border: 1px solid var(--rule); padding: 3px 6px; min-height: 30px; font-size: 11px; line-height: 1.25; }
+    .tw.empty { border-style: dashed; opacity: .4; }
+    .tw .lbl { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tw .md { display: block; font: 10px var(--mono); color: var(--muted); }
+    .tw.amount, .tw.source { border-color: var(--ink); border-width: 2px; padding: 2px 5px; }
+    .tw.src-env1 { box-shadow: inset 4px 0 #e08a2c; } .tw.src-env2 { box-shadow: inset 4px 0 #d4b52a; }
+    .tw.src-lfo1 { box-shadow: inset 4px 0 #2c6fe0; } .tw.src-lfo2 { box-shadow: inset 4px 0 #9a3cd8; }
   </style>
 </head>
 <body>

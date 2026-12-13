@@ -15,7 +15,7 @@ module Triggerfish.Cenote (component) where
 
 import Prelude
 
-import Data.Array (filter, findIndex, mapWithIndex, null, range)
+import Data.Array (filter, findIndex, mapWithIndex, null, range, (!!))
 import Data.Array as Array
 import Data.Foldable (foldl, for_)
 import Data.Int (round)
@@ -41,6 +41,15 @@ import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack (SynthEdit(..))
 import Triggerfish.Geode.Rack as Rack
 import Triggerfish.Geode.ModPanel as ModPanel
+import Triggerfish.Geode.Twister as Tw
+import Triggerfish.Geode.Modulation as Modulation
+import Helm.Twister as HT
+import Helm.Twister.Guard as Guard
+import Helm.WebMIDI as WebMIDI
+import Binnacle.Midi as Midi
+import Data.Map (Map)
+import Data.Map as Map
+import Effect.Timer (setInterval)
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Route as Route
@@ -77,6 +86,16 @@ type State =
   , beepRun :: Int
   -- the tempo the pages share, for the beeping
   , bpm :: Number
+  -- the Twister on its bank 4 (`Triggerfish.Geode.Twister`): the port, the
+  -- synth it is showing, each encoder's mode, and what the device last said
+  -- and was last shown
+  , twister ::
+      { out :: Maybe Midi.MidiOut
+      , synth :: Maybe String
+      , modes :: Map Int Tw.Mode
+      , heard :: Map Int Int
+      , lit :: Map Int Tw.Look
+      }
   }
 
 data Action
@@ -95,11 +114,15 @@ data Action
   | SetGate Number
   | Octave Int
   | Beep String
+  | TwisterMsg HT.TwisterMsg
+  | TwisterOut Midi.MidiOut
+  | Frame
   | KeyDown KE.KeyboardEvent
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
-  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0 }
+  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0
+                  , twister: { out: Nothing, synth: Nothing, modes: Map.empty, heard: Map.empty, lit: Map.empty } }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction, initialize = Just Init }
   }
@@ -126,6 +149,15 @@ handleAction = case _ of
     hash <- liftEffect Route.readHash
     handleAction (FromHash hash)
     liftEffect $ Route.onHashChange (HS.notify listener <<< FromHash)
+    -- The Twister, through Helm's guard (a push always nudges its encoder),
+    -- and a frame that keeps its rings in step with the page.
+    liftEffect $ Midi.requestAccess \maccess -> for_ maccess \access -> do
+      feed <- Guard.guarded Guard.timing (HS.notify listener <<< TwisterMsg)
+      twIn <- Midi.findInput access twisterPortName
+      for_ twIn \inp -> void $ Midi.onMessage inp \m -> for_ (HT.parse [ m.status, m.data1, m.data2 ]) feed
+      twOut <- Midi.findOutput access twisterPortName
+      for_ twOut (HS.notify listener <<< TwisterOut)
+    void $ liftEffect $ setInterval 50 (HS.notify listener Frame)
 
   SynthsStored -> do
     xs <- liftEffect Synth.load
@@ -217,6 +249,28 @@ handleAction = case _ of
       handleAction (Focus name)
       void $ H.fork $ beepLoop name run
 
+  -- The Twister's bank 4 is Cenote's: the others are Odonus's and Selene's.
+  TwisterMsg msg -> case msg of
+    HT.Turn k v | k.layer == Tw.layer -> do
+      H.modify_ \s -> s { twister = s.twister { heard = Map.insert k.index v s.twister.heard } }
+      st <- H.get
+      for_ (join (twisterControls st !! k.index)) \c -> for_ (c.turn v) twisterAct
+      paintTwister
+    HT.Press k | k.layer == Tw.layer -> do
+      -- the guard swallowed the push's nudge, so the device sits a click
+      -- from its ring: forget both, and the ring is put back
+      H.modify_ \s -> s { twister = s.twister { heard = Map.delete k.index s.twister.heard, lit = Map.delete k.index s.twister.lit } }
+      st <- H.get
+      for_ (join (twisterControls st !! k.index)) \c -> for_ c.press twisterAct
+      paintTwister
+    _ -> pure unit
+
+  TwisterOut out -> do
+    H.modify_ \s -> s { twister = s.twister { out = Just out, lit = Map.empty } }
+    paintTwister
+
+  Frame -> paintTwister
+
   SetGate ms -> H.modify_ _ { gateMs = ms }
   Octave d -> H.modify_ \st -> st { octave = clampOctave (st.octave + d) }
 
@@ -234,6 +288,46 @@ handleAction = case _ of
         for_ st.current \name -> unless (Array.any (\x -> x.name == name && isKit x.firmware) st.synths) (handleAction (Beep name))
       k -> for_ st.current \name -> for_ (findIndex (_ == k) pianoKeys) \i ->
         handleAction (Play name (keyNote st name i))
+
+-- | The encoders as the page stands: the current chamber's synth, or none
+-- | for a kit.
+twisterControls :: State -> Array (Maybe Tw.Control)
+twisterControls st = case twisterSynth st of
+  Just s -> Tw.surface st.panels st.twister.modes s
+  Nothing -> []
+
+twisterSynth :: State -> Maybe Synth
+twisterSynth st = st.current >>= \name -> Array.find (\s -> s.name == name && not (isKit s.firmware)) st.synths
+
+twisterAct :: forall o m. MonadAff m => Tw.Act -> H.HalogenM State Action () o m Unit
+twisterAct = case _ of
+  Tw.Edit e -> handleAction (EditSynth e)
+  Tw.SetMode i m -> H.modify_ \s -> s { twister = s.twister { modes = Map.insert i m s.twister.modes } }
+
+-- | Bring the device's rings and colours to the page. A new synth under the
+-- | hand starts every encoder on its value, and the device's positions no
+-- | longer mean anything.
+paintTwister :: forall o m. MonadAff m => H.HalogenM State Action () o m Unit
+paintTwister = do
+  st0 <- H.get
+  let shown = map _.name (twisterSynth st0)
+  when (shown /= st0.twister.synth) $
+    H.modify_ \s -> s { twister = s.twister { synth = shown, modes = Map.empty, heard = Map.empty } }
+  st <- H.get
+  for_ st.twister.out \out -> do
+    let
+      controls = twisterControls st
+      padded = controls <> Array.replicate (HT.encodersPerLayer - Array.length controls) Nothing
+      r = Tw.paint padded { heard: st.twister.heard, lit: st.twister.lit }
+    unless (null r.writes) do
+      liftEffect $ for_ r.writes \w -> WebMIDI.send out case w of
+        Tw.Ring k p -> HT.ring k p
+        Tw.Colour k h -> HT.colour k h
+        Tw.Bright k ring col -> HT.ringBrightness k ring <> HT.colourBrightness k col
+      H.modify_ \s -> s { twister = s.twister { lit = r.lit } }
+
+twisterPortName :: String
+twisterPortName = "Twister"
 
 beepLoop :: forall o m. MonadAff m => String -> Int -> H.HalogenM State Action () o m Unit
 beepLoop name run = do
@@ -336,6 +430,7 @@ chamber st s =
             , HP.title "beep the keyboard's C on the beat, to hear each edit as you make it (space bar)" ]
             [ HH.text (if beeping then "■ beeping C" <> show (st.octave - 1) else "▶ beep C" <> show (st.octave - 1)) ]
         ]
+    , if st.current == Just s.name && not (isKit s.firmware) then twisterMap st s else HH.text ""
     , voices st s
     , keyboard st s
     -- a synth's LFOs and envelopes; a kit has none (AC, 2026-12-12)
@@ -388,3 +483,23 @@ keyboard st s
 
 cls :: forall r i. String -> HP.IProp (class :: String | r) i
 cls = HP.class_ <<< HH.ClassName
+
+-- | The Twister's sixteen encoders, as a 4×4 map of what each one holds and
+-- | which mode it is in (push an encoder to step it: value, amount, source).
+twisterMap :: forall m. State -> Synth -> H.ComponentHTML Action () m
+twisterMap st s =
+  HH.div [ cls "twister" ]
+    [ HH.span [ cls "field" ] [ HH.text (if isJust st.twister.out then "Twister · bank 4" else "no Twister") ]
+    , HH.div [ cls "twgrid", HP.title "the Twister's bank 4: push an encoder to step it from value to amount to source" ]
+        ( Array.range 0 15 <#> \i -> case Tw.knobs st.panels s !! i of
+            Nothing -> HH.div [ cls "tw empty" ] []
+            Just p ->
+              let
+                mode = fromMaybe Tw.Value (Map.lookup i st.twister.modes)
+                jack = Object.lookup p.name s.mod.jacks
+              in
+                HH.div [ cls ("tw " <> Tw.modeLabel mode <> maybe "" (\j -> " src-" <> Modulation.sourceKey j.source) jack) ]
+                  [ HH.span [ cls "lbl" ] [ HH.text p.label ]
+                  , HH.span [ cls "md" ] [ HH.text (Tw.modeLabel mode <> maybe "" (\j -> " · " <> Modulation.sourceLabel j.source) jack) ]
+                  ] )
+    ]

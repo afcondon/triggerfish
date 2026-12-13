@@ -17,6 +17,7 @@ module Triggerfish.Geode.Rack
   ) where
 
 import Prelude
+import Data.Ord (abs)
 
 import Data.Array (filter, find, length, mapWithIndex, null, partition, range, (!!))
 import Data.Array as Array
@@ -64,7 +65,7 @@ applyEdit e xs = case e of
   ClearParam n p -> on n \s -> s { patch = Object.delete p s.patch }
   SetJack n p j -> on n \s -> s { mod = s.mod { jacks = maybe (Object.delete p) (Object.insert p) j s.mod.jacks } }
   SetLfo n i l -> on n \s -> s { mod = s.mod { lfos = fromMaybe s.mod.lfos (Array.updateAt i l s.mod.lfos) } }
-  SetEnvelope n i e -> on n \s -> s { mod = s.mod { envelopes = fromMaybe s.mod.envelopes (Array.updateAt i e s.mod.envelopes) } }
+  SetEnvelope n i en -> on n \s -> s { mod = s.mod { envelopes = fromMaybe s.mod.envelopes (Array.updateAt i en s.mod.envelopes) } }
   where
   on n f = map (\s -> if s.name == n then f s else s) xs
 
@@ -185,7 +186,11 @@ jackCell cb s p =
   let
     jack = Object.lookup p.name s.mod.jacks
     set j = cb.onEdit (SetJack s.name p.name j)
-    pick t = set (Modulation.sourceOfKey t <#> \src -> { source: src, amount: maybe 0.5 _.amount jack })
+    -- an envelope's jack is an attenuator: an amount carried over loses its sign
+    pick t = set (Modulation.sourceOfKey t <#> \src -> { source: src, amount: (if isEnvelope src then abs else identity) (maybe 0.5 _.amount jack) })
+    isEnvelope = case _ of
+      Modulation.FromEnvelope _ -> true
+      _ -> false
   in
     HH.td [ cls ("jack" <> if isJust jack then " patched" else "") ]
       ( [ HH.select [ HE.onValueChange pick, HP.title "patch an LFO or an envelope into this knob" ]
@@ -196,8 +201,8 @@ jackCell cb s p =
         <> case jack of
              Just j ->
                [ HH.input
-                   [ HP.type_ HP.InputRange, HP.min (-1.0), HP.max 1.0, HP.step (HP.Step 0.01), HP.value (show j.amount)
-                   , HP.title "how far it moves the knob: up to half its range either way; below 0 inverts"
+                   [ HP.type_ HP.InputRange, HP.min (if isEnvelope j.source then 0.0 else -1.0), HP.max 1.0, HP.step (HP.Step 0.01), HP.value (show j.amount)
+                   , HP.title (if isEnvelope j.source then "how far the envelope moves the knob: up to half its range, upward (invert with the envelope's depth)" else "how far it moves the knob: up to half its range either way; below 0 inverts")
                    , HE.onValueInput \t -> maybe (set (Just j)) (\a -> set (Just j { amount = a })) (Number.fromString t) ]
                , HH.span [ cls "amt" ] [ HH.text (toStringWith (fixed 2) j.amount) ]
                ]
