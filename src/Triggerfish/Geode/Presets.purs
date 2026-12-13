@@ -25,6 +25,9 @@ module Triggerfish.Geode.Presets
   , put
   , remove
   , defaults
+  , restoreDefaults
+  , wipe
+  , ownCount
   , load
   , save
   , onChange
@@ -81,6 +84,21 @@ same a b = a.firmware == b.firmware && a.name == b.name
 -- | the firmware's starting sound with nothing patched.
 defaults :: Array Preset
 defaults = allFirmwares <#> \f -> { name: "init", firmware: f, patch: defaultPatch f, mod: Modulation.none }
+
+-- | A firmware's shipped presets back as they shipped, over any edits to
+-- | them. Presets of your own are kept.
+restoreDefaults :: Firmware -> Array Preset -> Array Preset
+restoreDefaults f lib = Array.foldl (flip put) lib (forFirmware f defaults)
+
+-- | The nuclear option: a firmware's presets are only its shipped ones.
+wipe :: Firmware -> Array Preset -> Array Preset
+wipe f lib = Array.filter (\p -> p.firmware /= f) lib <> forFirmware f defaults
+
+-- | How many of a firmware's presets are your own, which `wipe` deletes.
+ownCount :: Firmware -> Array Preset -> Int
+ownCount f lib = Array.length (Array.filter (\p -> not (isDefaultName p)) (forFirmware f lib))
+  where
+  isDefaultName p = Array.any (\d -> d.name == p.name) (forFirmware f defaults)
 
 -- ---------------------------------------------------------------------------
 -- The store

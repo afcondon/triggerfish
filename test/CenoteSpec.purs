@@ -44,6 +44,15 @@ runCenoteTests = do
   assert' "presets belong to their firmware" (isNothing (Presets.lookup Galena "glass" lib) && isJust (Presets.lookup Mica "glass" lib))
   assert' "a synth whose preset is gone is not edited" (not (Presets.edited lib (synth { preset = Just "nothing" })))
 
+  let edits = Presets.put (glass { name = "init", patch = Object.singleton "timbre" 0.1 }) lib
+  assert' "restore defaults puts a shipped preset back, and keeps yours"
+    (map _.patch (Presets.lookup Mica "init" (Presets.restoreDefaults Mica edits)) == Just Object.empty
+      && isJust (Presets.lookup Mica "glass" (Presets.restoreDefaults Mica edits)))
+  assert' "wipe leaves only the defaults, and only on its firmware"
+    (map _.name (Presets.forFirmware Mica (Presets.wipe Mica edits)) == [ "init" ]
+      && length (Presets.wipe Mica edits) == length Presets.defaults)
+  assert' "your own presets are counted for the wipe" (Presets.ownCount Mica edits == 1)
+
   -- the Twister: knobs on the panel first, then beyond it; choices skipped
   let
     panels = Object.singleton (firmwareKey Mica)

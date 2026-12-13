@@ -93,6 +93,9 @@ type State =
   , presets :: Array Presets.Preset
   , presetName :: String
   , undo :: Maybe { synth :: String, sound :: Presets.Sound }
+  -- the chamber whose "delete my presets" has been pressed once, waiting
+  -- for the second press that does it
+  , wiping :: Maybe String
   -- the Twister on its bank 4 (`Triggerfish.Geode.Twister`): the port, the
   -- synth it is showing, each encoder's mode, and what the device last said
   -- and was last shown
@@ -127,6 +130,8 @@ data Action
   | SaveAs String
   | TypeName String
   | Undo
+  | RestoreDefaults String
+  | Wipe String
   | TwisterMsg HT.TwisterMsg
   | TwisterOut Midi.MidiOut
   | Frame
@@ -134,7 +139,7 @@ data Action
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
-  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0, presets: [], presetName: "", undo: Nothing
+  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0, presets: [], presetName: "", undo: Nothing, wiping: Nothing
                   , twister: { out: Nothing, synth: Nothing, modes: Map.empty, heard: Map.empty, lit: Map.empty } }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction, initialize = Just Init }
@@ -317,6 +322,19 @@ handleAction = case _ of
 
   TypeName t -> H.modify_ _ { presetName = t }
 
+  RestoreDefaults name -> do
+    st <- H.get
+    for_ (Synth.find name st.synths) \s -> replaceLibrary (Presets.restoreDefaults s.firmware st.presets)
+
+  -- pressed once it asks, naming how many it will delete; pressed again it
+  -- deletes them
+  Wipe name -> do
+    st <- H.get
+    if st.wiping /= Just name then H.modify_ _ { wiping = Just name }
+    else for_ (Synth.find name st.synths) \s -> do
+      H.modify_ _ { wiping = Nothing }
+      replaceLibrary (Presets.wipe s.firmware st.presets)
+
   Undo -> do
     st <- H.get
     for_ st.undo \u -> do
@@ -340,6 +358,11 @@ handleAction = case _ of
         for_ st.current \name -> unless (Array.any (\x -> x.name == name && isKit x.firmware) st.synths) (handleAction (Beep name))
       k -> for_ st.current \name -> for_ (findIndex (_ == k) pianoKeys) \i ->
         handleAction (Play name (keyNote st name i))
+
+replaceLibrary :: forall o m. MonadAff m => Array Presets.Preset -> H.HalogenM State Action () o m Unit
+replaceLibrary lib = do
+  liftEffect (Presets.save lib)
+  H.modify_ _ { presets = lib }
 
 keepPreset :: forall o m. MonadAff m => Presets.Preset -> H.HalogenM State Action () o m Unit
 keepPreset p = do
@@ -591,7 +614,17 @@ presetBar st s =
             , HP.title (if taken then "that name is taken: choose another" else "keep this sound as a new preset") ]
             [ HH.text "save as" ]
         ]
-        <> case st.undo of
-             Just u | u.synth == s.name -> [ HH.button [ cls "undo", HE.onClick \_ -> Undo, HP.title "back to the sound before the preset was chosen" ] [ HH.text "undo" ] ]
-             _ -> []
+        <> ( case st.undo of
+               Just u | u.synth == s.name -> [ HH.button [ cls "undo", HE.onClick \_ -> Undo, HP.title "back to the sound before the preset was chosen" ] [ HH.text "undo" ] ]
+               _ -> [] )
+        <> [ HH.details [ cls "defaults" ]
+               [ HH.summary_ [ HH.text "defaults" ]
+               , HH.button [ HE.onClick \_ -> RestoreDefaults s.name, HP.title ("bring back the presets " <> firmwareLabel s.firmware <> " ships with, as they shipped; your own are kept") ] [ HH.text "restore defaults" ]
+               , let n = Presets.ownCount s.firmware st.presets
+                 in HH.button
+                      [ cls (if st.wiping == Just s.name then "wipe armed" else "wipe"), HE.onClick \_ -> Wipe s.name, HP.disabled (n == 0)
+                      , HP.title ("delete every " <> firmwareLabel s.firmware <> " preset of your own, leaving only the defaults: this cannot be undone") ]
+                      [ HH.text (if st.wiping == Just s.name then "delete " <> show n <> " preset" <> (if n == 1 then "" else "s") <> " for good? press again" else "delete my presets too") ]
+               ]
+           ]
       )

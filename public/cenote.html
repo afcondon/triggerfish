@@ -147,6 +147,10 @@
     .presets button:disabled { opacity: .4; cursor: default; }
     .presets .edited { font: 600 11px var(--mono); color: var(--reef); }
     .presets .undo { border-color: var(--ink); }
+    .presets details.defaults { display: inline-flex; gap: 6px; margin-left: 10px; font: 11px var(--mono); color: var(--muted); }
+    .presets details.defaults[open] { display: inline-flex; }
+    .presets details.defaults summary { cursor: pointer; }
+    .presets .wipe.armed { background: #b3261e; color: #fff; border-color: #b3261e; }
   </style>
 </head>
 <body>
