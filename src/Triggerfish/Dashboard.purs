@@ -84,7 +84,6 @@ import Triggerfish.Routing.Model as RM
 import Vetula.StageCards as StageCards
 import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.VetulaSync as VetulaSync
-import Vetula.Voice as Voice
 import Triggerfish.Geode as Geode
 import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Mixer as Mixer
@@ -180,8 +179,6 @@ type State =
   , focus :: Maybe String
   , sheet :: Maybe String
   , foldDrums :: Boolean
-  -- the browser's own voice (Vetula.Voice), shown and changed in the matrix
-  , browserVoice :: Voice.BrowserVoice
   -- this browser's Geode synths (Triggerfish.Geode.Synth), and every
   -- firmware's params as geode-web lists them, for the synths' sheets
   , synths :: Array Synth
@@ -260,7 +257,6 @@ data Action
   | PickCell (Maybe Matrix.Pick)
   | OpenSheet (Maybe String)
   | FoldDrums Boolean
-  | CycleVoice
   | EditSynth Rack.SynthEdit
   | OpenMixer
   | CloseMixer
@@ -305,7 +301,7 @@ component = H.mkComponent
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
       , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
-      , matrix: false, routingFolds: Object.empty, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, browserVoice: Voice.Piano, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
+      , matrix: false, routingFolds: Object.empty, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
   , render
@@ -657,10 +653,8 @@ handleAction = case _ of
     -- the view is its address, however it was opened (a tab, the chart)
     liftEffect (Route.writeHash "routing")
     folds <- liftEffect RoutingFolds.load
-    -- the voice may have been changed in Vetula since: read it as it opens
-    voice <- liftEffect Voice.chosen
     synths <- liftEffect Instruments.load
-    H.modify_ _ { matrix = true, routingFolds = folds, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
+    H.modify_ _ { matrix = true, routingFolds = folds, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, synths = synths }
     -- the firmwares' params, once: geode-web's table, from /geode/
     st <- H.get
     when (Object.isEmpty st.geodePanels) do
@@ -673,18 +667,12 @@ handleAction = case _ of
     liftEffect do
       Synth.save synths
       Geode.refresh
-    voice <- liftEffect Voice.chosen
-    H.modify_ _ { synths = synths, browserVoice = voice }
+    H.modify_ _ { synths = synths }
     case e of
       -- a new synth opens on its own sheet
       Rack.AddSynth f -> H.modify_ _ { sheet = Just ("geode:" <> Rack.newName f st.synths) }
       Rack.RemoveSynth _ -> H.modify_ _ { sheet = Nothing }
       _ -> pure unit
-  CycleVoice -> do
-    st <- H.get
-    next <- liftEffect (Voice.nextVoice st.browserVoice)
-    liftEffect (Voice.choose next)
-    H.modify_ _ { browserVoice = next }
 
   OpenMixer -> do
     liftEffect (Route.writeHash "geode")
@@ -869,7 +857,6 @@ render st =
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums, folds: st.routingFolds, onFolds: FoldRouting
           , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
           , onFold: FoldDrums, onClose: CloseMatrix
-          , browserVoice: { label: Voice.voiceLabel st.browserVoice, title: Voice.voiceTitle st.browserVoice }, onCycleVoice: CycleVoice
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
 
 -- | The signal-flow chart: what the open pages drive, by the path the mode

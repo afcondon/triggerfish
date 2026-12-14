@@ -53,7 +53,6 @@ import Triggerfish.Odonus.Twister (twisterScale)
 import Triggerfish.Odonus.Twister as Tw
 import Binnacle.Scheduler as Scheduler
 import Binnacle.Time as Time
-import Vetula.Voice as Voice
 import Triggerfish.Geode as Geode
 import Binnacle.Transport as Transport
 import Reef.Input as RI
@@ -605,10 +604,9 @@ dispatch = case _ of
     -- A separate ~30fps ticker scrolls the river smoothly.
     frameE <- frameTimer
     _ <- H.subscribe frameE
-    -- Web MIDI out: at once on the rig; on the web only once the visitor
-    -- has chosen MIDI (the readout's toggle), never asked for unused
-    midiChosen <- liftEffect Web.midiChosen
-    when (not Web.onTheWeb || midiChosen) openMidi
+    -- Web MIDI out: on the rig; never on the web, which plays the Geode
+    -- synths alone (AC, 2026-12-14)
+    unless Web.onTheWeb openMidi
     H.modify_ _ { timekeeper = Just bin, binnacle = if material == Grid then Just bin else Nothing }
     when (material == Line) (handleAction ReadGrounds)
     -- Restore the live working patch (Lepidoptera text; unparseable / absent
@@ -745,23 +743,15 @@ dispatch = case _ of
       -- SOLO: the page plays its own notes, through the same articulation the
       -- rig plays (Reef.Articulation): legato, slides, ratchets and the Rample
       -- as one instrument, down Web MIDI only, never an interface
-      -- (docs/kb/plans/hardware-through-the-rig.md). With no MIDI at all, the
-      -- browser's own voice. In Rig (Atlantis) mode the BEAM sounds and the page
-      -- only mirrors the model; while a REPLAY loop runs, replay owns the out.
-      -- A head with nowhere it can reach (no MIDI at all, or none of its
-      -- routes' ports here: a visitor's own MIDI keyboard, say) sounds in
-      -- the browser rather than not at all (AC, 2026-10-27).
+      -- (docs/kb/plans/hardware-through-the-rig.md). In Rig (Atlantis) mode
+      -- the BEAM sounds and the page only mirrors the model; while a REPLAY
+      -- loop runs, replay owns the out. The Geode legs, below, are the
+      -- page's own in either mode.
       when (st.sounding == Local && isNothing st.playing) do
         let
           solo = RO.soloRouting st.outs st.routing (map RM.SOdonusHead [ 0, 1, 2, 3 ])
           reaches fv = not (null st.outs) && maybe false (not <<< null) (solo.voices !! fv.f.headIdx)
-          -- the browser voice, by the one rule the matrix shows it with: no
-          -- live leg reaches (a Geode firmware does) and the head has not
-          -- been told to keep silent
-          toBrowser = filter (\fv -> RM.fallsToBrowser (RO.portNames st.outs) st.routing (RM.SOdonusHead fv.f.headIdx)) firedV
           toMidi = filter reaches firedV
-        liftEffect $ for_ toBrowser \fv ->
-          browserNote (emitAtMs + subMs fv.f) (gateMsFor fv.f) fv.v (join (st.headNote !! fv.f.headIdx)) fv.f
         unless (null st.outs) do
           let
             played = Art.playStep solo
@@ -899,13 +889,6 @@ dispatch = case _ of
     when (cv /= s2.lastChip) do
       H.modify_ _ { lastChip = cv }
       H.raise (IdentityChanged cv)
-  -- the web's sound choice (the readout): MIDI asks for it; back to the
-  -- browser drops every port, so each head sounds in the browser again
-  UseMidi on -> do
-    liftEffect (Web.chooseMidi on)
-    if on then openMidi else do
-      closeMidi
-      handleAction (MidiReady [])
   MidiReady outs -> do
     H.modify_ _ { outs = outs }
     -- a saved IAC bus this browser no longer has: moved to the one it has
@@ -1905,9 +1888,8 @@ inputBufferSteps = 2
 -- | anchor here and relays gates/CV to es9-daemon.
 
 -- | Ask for Web MIDI and open every output (an IAC bus into Ableton, a
--- | visitor's own synth), and the Twister's input. At once on the rig; on the
--- | web only when the visitor chooses MIDI (`UseMidi`), since the browser asks
--- | them first (AC, 2026-10-27).
+-- | visitor's own synth), and the Twister's input. On the rig only: the web
+-- | plays the Geode synths alone.
 openMidi :: forall m. MonadAff m => H.HalogenM State Action Slots Output m Unit
 openMidi = do
   -- a session already open (the web's MIDI toggle, pressed again) is let go
@@ -1959,23 +1941,8 @@ rigUrl = "ws://127.0.0.1:3012/ws"
 gridCfg :: Scheduler.GridConfig
 gridCfg = { stepBeats: 0.25, lookaheadMs: 180.0, tickMs: 25 }
 
--- | One note in the browser's own voice: what a visitor with no MIDI hears
--- | (the static site), so Odonus is never silent for want of an instrument.
--- | A tie holds (nothing new); a ratchet is its hits. `atMs` is the absolute
--- | `performance.now` onset, `prev` the note the head is holding.
-browserNote :: Number -> Number -> Int -> Maybe Int -> M.Fired -> Effect Unit
-browserNote atMs gateMs vel prev f = case prev, f.glide of
-  Just q, true | q == f.pitch -> pure unit
-  _, _ -> do
-    now <- Time.perfNow
-    let rat = if f.ratchet < 1 then 1 else f.ratchet
-        sub = gateMs / toNumber rat
-    for_ (range 0 (rat - 1)) \k ->
-      Voice.play { note: f.pitch, velocity: vel, delayMs: atMs - now + toNumber k * sub
-                 , durMs: if rat <= 1 then gateMs else sub * 0.85 }
-
 -- | One fired note on the head's Geode legs (`Routing.Out.playGeodeAt`), with
--- | the browser voice's reading of ties and ratchets: a tie holds (nothing
+-- | this reading of ties and ratchets: a tie holds (nothing
 -- | new; a firmware is struck, so there is nothing to slide), and a ratchet is
 -- | its hits.
 geodeNote :: RM.Table -> Number -> Number -> Int -> Maybe Int -> M.Fired -> Effect Unit

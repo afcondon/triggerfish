@@ -261,7 +261,7 @@ newSheet :: forall w i. Callbacks i -> Array Synth -> HH.HTML w i
 newSheet cb xs =
   HH.div [ cls "matrix-sheet geode-sheet" ]
     [ head cb Nothing "A new Geode synth"
-    , HH.p [ cls "matrix-hint" ] [ HH.text "A firmware, a patch and a pool of voices. It gets a column here, and is a browser voice." ]
+    , HH.p [ cls "matrix-hint" ] [ HH.text "A firmware, a patch and a pool of voices. It gets a column here." ]
     , HH.div [ cls "geode-new" ] (allFirmwares <#> \f ->
         HH.button [ HE.onClick \_ -> cb.onEdit (AddSynth f), HP.title (firmwareSummary f) ]
           [ HH.b_ [ HH.text (firmwareLabel f) ], HH.text (" \x2192 " <> newName f xs) ])

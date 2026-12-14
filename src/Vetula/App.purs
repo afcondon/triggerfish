@@ -286,13 +286,13 @@ stageFromPath fallbackLens segs = case segs of
   _ -> Nothing
 
 -- | Where Vetula's chord/path AUDITION goes, chosen in the shell's routing modal
--- | (2026-08-01): Off (muted), Browser (Vetula's own Web Audio electric piano,
--- | 2026-10-06), Continuo (the piano+strings VST preview via the "continuo"
+-- | (2026-08-01): Off (muted), Synth (Vetula's own Geode synth, `Vetula.Sound`;
+-- | was a Web Audio electric piano, 2026-10-06), Continuo (the piano+strings VST preview via the "continuo"
 -- | virtual port), or Midi (the rig/IAC bus, on the preview channel). The shell
 -- | drives this with SetAuditionQ; connectMidi picks the port from it. Whenever
--- | no port answers, the audition falls back to the browser voice, so a page
--- | with nothing installed still sounds.
-data AuditionSel = AuditionOff | AuditionBrowser | AuditionContinuo | AuditionMidi
+-- | no port answers, the audition falls back to the synth, so a page with
+-- | nothing installed still sounds.
+data AuditionSel = AuditionOff | AuditionSynth | AuditionContinuo | AuditionMidi
 
 -- | How an audition plays a chord (plan: "From exploring to progressions"):
 -- | a sticky lens, shown in the bar and set by the number keys on the field.
@@ -304,18 +304,20 @@ derive instance eqAuditionStyle :: Eq AuditionStyle
 
 derive instance eqAuditionSel :: Eq AuditionSel
 
--- | The sound chip's names, and its cycle: browser → continuo → MIDI → off.
+-- | The sound chip's names, and its cycle: synth → continuo → MIDI → off.
+-- | "browser" is what the synth was stored as, and still reads as it.
 soundValue :: AuditionSel -> String
 soundValue = case _ of
   AuditionOff -> "off"
-  AuditionBrowser -> "browser"
+  AuditionSynth -> "synth"
   AuditionContinuo -> "continuo"
   AuditionMidi -> "midi"
 
 soundFromValue :: String -> Maybe AuditionSel
 soundFromValue = case _ of
   "off" -> Just AuditionOff
-  "browser" -> Just AuditionBrowser
+  "synth" -> Just AuditionSynth
+  "browser" -> Just AuditionSynth
   "continuo" -> Just AuditionContinuo
   "midi" -> Just AuditionMidi
   _ -> Nothing
@@ -325,10 +327,10 @@ nextSound sel = if Web.onTheWeb && next sel == AuditionContinuo then next Auditi
   where
   -- on the web there is no continuo (it is the install's): browser → MIDI → off
   next = case _ of
-    AuditionBrowser -> AuditionContinuo
+    AuditionSynth -> AuditionContinuo
     AuditionContinuo -> AuditionMidi
     AuditionMidi -> AuditionOff
-    AuditionOff -> AuditionBrowser
+    AuditionOff -> AuditionSynth
 
 -- | A chord's short name from its root + quality (major bare, minor "m", else
 -- | the bare root).
@@ -962,7 +964,7 @@ component = H.mkComponent
       , nextId: 100          -- generated children start here; seeds are 0..17
       , midiOut: Nothing
       , midiName: "…"
-      , auditionSel: AuditionBrowser    -- the browser's voice until the rig answers (then Continuo)
+      , auditionSel: AuditionSynth    -- the synth until the rig answers (then Continuo)
       , voiceMenu: []
       -- chord/path auditions default to the canonical Vetula channel (MIDI ch 5,
       -- where the standard config parks a pad/strings) — `playChord` sends this raw
@@ -1457,7 +1459,7 @@ setSound sel = do
   H.modify_ _ { auditionSel = sel }
   case sel of
     AuditionOff -> H.modify_ _ { midiOut = Nothing, midiName = "muted" }
-    AuditionBrowser -> H.modify_ _ { midiOut = Nothing, midiName = "browser" }
+    AuditionSynth -> H.modify_ _ { midiOut = Nothing, midiName = "synth" }
     _ -> connectMidi   -- re-pick the output port (continuo vs IAC) for the new mode
 
 connectMidi :: forall m. MonadAff m => H.HalogenM State Action Slots Output m Unit
@@ -1470,7 +1472,7 @@ connectMidi = do
     Just access -> case sel of
       -- Off: no output at all.
       AuditionOff -> HS.notify midiL (MidiReady Nothing "muted")
-      AuditionBrowser -> HS.notify midiL (MidiReady Nothing "browser")
+      AuditionSynth -> HS.notify midiL (MidiReady Nothing "synth")
       -- Midi: the rig/IAC bus only (the rig is the audition, no Continuo fallback).
       AuditionMidi -> do
         miac <- Midi.findOutput access midiPortName
@@ -1780,7 +1782,7 @@ handleActionCore = case _ of
     -- viewer chose, auditions go to Continuo (which falls back to the
     -- browser if no port answers).
     st0 <- H.get
-    when (not st0.soundChosen && st0.auditionSel == AuditionBrowser) (setSound AuditionContinuo)
+    when (not st0.soundChosen && st0.auditionSel == AuditionSynth) (setSound AuditionContinuo)
     st <- H.get
     for_ st.binnacle \bin -> liftEffect do
       Transport.send (Binnacle.socket bin) SC.subscribeLine
@@ -3795,8 +3797,8 @@ chordMicros = 700000.0
 playChordQuiet :: forall o m. MonadAff m => ChordNode -> H.HalogenM State Action Slots o m Unit
 playChordQuiet c = auditionStyled (playNotes c)
 
--- | **Every audition note goes through here**: to the MIDI port the shell chose,
--- | or to the browser's own voice when that is the choice or no port answered.
+-- | **Every audition note goes through here**: to Vetula's synth, or in
+-- | Atlantis to the MIDI port the shell chose (`previewSink`).
 auditionNote :: State -> Geode.Note -> Effect Unit
 auditionNote st n = for_ (previewSink st) \out ->
   out.note { channel: st.previewChan, note: n.note, velocity: n.velocity, delayMs: n.delayMs, durMs: n.durMs }
@@ -3808,7 +3810,7 @@ previewSink st
   | st.authority /= Rig = Just Sound.synthSink
   | otherwise = case st.auditionSel, st.midiOut of
       AuditionOff, _ -> Nothing
-      AuditionBrowser, _ -> Just Sound.synthSink
+      AuditionSynth, _ -> Just Sound.synthSink
       _, Just out -> Just (Sound.midiSink out)
       _, Nothing -> Just Sound.synthSink
 
@@ -4503,7 +4505,7 @@ soundControls st =
                  [ barBtn ink (st.auditionSel /= AuditionOff) ("\x266a " <> soundValue st.auditionSel)
                      ("where previews sound (" <> st.midiName <> ") \x00b7 click for the next") CycleSound ] ])
     -- Vetula's synth: in Solo the only sound, in Atlantis while previews go to it
-    <> (if st.authority == Rig && st.auditionSel /= AuditionBrowser then []
+    <> (if st.authority == Rig && st.auditionSel /= AuditionSynth then []
         else
           [ barGroup ink
               ( [ voiceSelect ink st ]

@@ -472,7 +472,6 @@ data Action
   | RigFrame String         -- a frame from the rig: an `odonus` move's tagged gestures to follow
   -- every output port, opened
   | MidiReady RO.Outs
-  | UseMidi Boolean         -- the web's sound choice: through MIDI, or the browser
   | ClipsChanged    -- the clip library changed in Amphora (another page or browser)
   | RoutingStored   -- another tab saved the routing table (the dashboard's router)
   | ToggleGlide Int

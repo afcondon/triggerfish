@@ -85,14 +85,11 @@ type Env i =
   , onMix :: Int -> Continuo.Mix -> i
   -- every note off in Continuo
   , onPanic :: i
-  -- the browser's own voice, as Vetula.Voice names it, and the next one
-  , browserVoice :: { label :: String, title :: String }
   -- this browser's Geode synths, a column each, and a sheet each: the
   -- firmwares' params (from /geode/firmwares.js), and what changes a synth
   , synths :: Array Synth
   , geodePanels :: Panels
   , onSynth :: SynthEdit -> i
-  , onCycleVoice :: i
   , onFold :: Boolean -> i
   , onClose :: i
   }
@@ -143,10 +140,6 @@ columnOf hosted ports = case _ of
   RM.DPoly d -> "poly:" <> RM.instrumentLabel d.inst
   RM.DSample _ -> "sample"
   RM.DGeode d -> "geode:" <> d.synth
-
--- | The browser voice's column: the fallback, not a route (`voiceCell`).
-voiceKey :: String
-voiceKey = "browser-voice"
 
 -- | The column that adds a Geode synth: a sheet, not a destination.
 newSynthKey :: String
@@ -263,7 +256,7 @@ columns env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group groupOr
     , one "fh2gate" "Modular" "FH-2 gates" "QuadDrum" "cv" (Just "fh2gate")
     ] <> rampleCols <> [ one "sample" "Samplers" "Sample voices" "SuperDirt" "sample" (Just "sample") ]
   -- the Geode synths, played by the page itself (Triggerfish.Geode)
-  geodeCols = [ one voiceKey "Browser" "Browser voice" env.browserVoice.label "geode" Nothing ] <> (env.synths <#> \s ->
+  geodeCols = (env.synths <#> \s ->
     one ("geode:" <> s.name) "Browser" s.name (firmwareLabel s.firmware <> " · " <> firmwareModule s.firmware) "geode" (Just ("geode-" <> s.name)))
     <> [ one newSynthKey "Browser" "+ synth" "Geode" "geode" Nothing ]
   known = map _.key fixed
@@ -296,9 +289,6 @@ groupOrder = [ "MIDI ports", "Hosted", "Browser", "Modular", "Samplers", "Other"
 accepts :: RM.Source -> Col -> Boolean
 accepts src c
   | c.key == newSynthKey = false
-  | c.key == voiceKey = case src of
-      RM.SOdonusHead _ -> true
-      _ -> false
   | c.key `Array.elem` [ "fh2env", "es9cv", "fh2voice" ] = not (isDrum src)
   | c.key `Array.elem` [ "fh2gate", "sample" ] = isDrum src
   | otherwise = true
@@ -321,14 +311,9 @@ legsIn :: forall i. Env i -> RM.Source -> String -> Array { i :: Int, leg :: RM.
 legsIn env src key =
   filter (\x -> columnOf env.continuo env.ports x.leg.dest == key) (mapWithIndex (\i leg -> { i, leg }) (legsOf env src))
 
--- | Whether a source sounds through a column: a leg there, or for the
--- | browser voice, falling back to it.
+-- | Whether a source sounds through a column: a leg there.
 reaches :: forall i. Env i -> RM.Source -> String -> Boolean
-reaches env src key
-  | key == voiceKey = case src of
-      RM.SOdonusHead _ -> RM.fallsToBrowser env.ports env.table src
-      _ -> false
-  | otherwise = not (null (legsIn env src key))
+reaches env src key = not (null (legsIn env src key))
 
 -- | A MIDI column's shared drum channel, when every lane's leg in it has the
 -- | same one.
@@ -484,9 +469,8 @@ view env =
   inert title = HH.td [ cls "inert", HP.title title ] []
   colHead c =
     HH.th ([ cls ("col" <> (if c.missing then " missing" else "") <> (if focused c || sheetIs c.key then " focus" else "") <> (if hasSheet c.key then " has-sheet" else ""))
-           , HP.title (if c.key == voiceKey then "the voice a head plays when nothing else reaches it: " <> env.browserVoice.title <> " \x00b7 click for the next voice" else if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if isContinuoKey c.key then c.name <> ": open Continuo's mixer" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
-           <> (if c.key == voiceKey then [ HE.onClick \_ -> env.onCycleVoice ]
-               else if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if sheetIs c.key then Nothing else Just c.key) ] else []))
+           , HP.title (if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if isContinuoKey c.key then c.name <> ": open Continuo's mixer" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
+           <> (if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if sheetIs c.key then Nothing else Just c.key) ] else []))
       [ HH.span [ cls "lab" ]
           [ HH.b_ [ HH.text c.name ]
           , HH.small_ [ HH.text (headSub c) ]
@@ -511,41 +495,10 @@ view env =
     _ -> false
   joinSub a b = if a == "" then b else a <> " · " <> b
   cell group c
-    | c.key == voiceKey = voiceCell group
     | c.key == newSynthKey = HH.td [ cls "cell" ] []
     | not (accepts (fromMaybe (RM.SDrumLane 0) (Array.head group)) c) =
         inert (maybe "" whose (Array.head group) <> " cannot go to " <> c.name)
     | otherwise = routeCell group c
-  -- The browser voice's column: not a route but the fallback, shown so it can
-  -- be seen and stopped. A ghost where a head will fall back (its ✕ keeps the
-  -- head silent instead), "silent" where it has been told not to (a click
-  -- restores the fallback), nothing where a route reaches.
-  voiceCell group =
-    let
-      src = fromMaybe (RM.SDrumLane 0) (Array.head group)
-      falls = RM.fallsToBrowser env.ports env.table src
-      silenced = not (RM.fallsBackFor env.table src) && not (Array.any (RM.reachesInSolo env.ports) (RM.legsFor env.table src))
-    in case src of
-      RM.SOdonusHead _
-        | falls ->
-            HH.td [ cls "filled" ]
-              [ HH.div [ cls "hit", HP.title (whose src <> " plays the browser voice (" <> env.browserVoice.label <> "): nothing else reaches it") ]
-                  [ HH.span [ cls "dot geode ghost" ] [] ]
-              , HH.button
-                  [ cls "unroute", HP.title ("keep " <> whose src <> " silent instead")
-                  , HE.onClick \_ -> env.onEdits (map (\s -> SetFallsBack s false) group) ]
-                  [ HH.text "\x00d7" ]
-              ]
-        | silenced ->
-            HH.td []
-              [ HH.div
-                  [ cls "hit", HP.title (whose src <> " is silent: nothing reaches it, and it does not play the browser voice \x00b7 click to play it")
-                  , HE.onClick \_ -> env.onEdits (map (\s -> SetFallsBack s true) group) ]
-                  [ HH.span [ cls "silenced" ] [ HH.text "silent" ] ]
-              ]
-      RM.SOdonusHead _ ->
-        HH.td [] [ HH.div [ cls "hit", HP.title (whose src <> " reaches its routes, so the browser voice is not needed") ] [] ]
-      _ -> inert "only Odonus heads fall back to the browser voice"
   routeCell group c =
     let
       src = fromMaybe (RM.SDrumLane 0) (Array.head group)

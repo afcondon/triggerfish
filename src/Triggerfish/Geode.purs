@@ -1,5 +1,5 @@
--- | **The Geode firmwares as the browser's voice**: Mutable Instruments alt
--- | firmwares (Obsidian and Mica on Plaits, Galena and Calcite on Rings),
+-- | **The Geode firmwares, the pages' own sound**: Mutable Instruments alt
+-- | firmwares (Obsidian and Mica on Plaits; Galena, Calcite and Opal on Rings),
 -- | compiled to WebAssembly and run in an AudioWorklet by geode-web
 -- | (`music/geode-web`, read-only here; its INTERFACE.md is the contract).
 -- |
