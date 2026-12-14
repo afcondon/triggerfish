@@ -301,7 +301,7 @@ handleAction cfg = case _ of
     bus <- liftEffect Bus.open
     H.modify_ _ { bus = Just bus }
     liftEffect $ Bus.onMessage bus (HS.notify listener <<< FromBus)
-    liftEffect $ Bus.sayGoodbye bus (maybe [] pure (Stage.slotOf cfg.which))
+    liftEffect $ Bus.sayGoodbye bus (maybe [] pure (Stage.busNameOf cfg.which))
     -- Ask the other pages to say where they are (the dashboard's chips).
     liftEffect $ Bus.post bus Bus.Hello
     _ <- liftEffect $ setInterval 1500 (HS.notify listener Tick)
@@ -525,7 +525,7 @@ handleAction cfg = case _ of
   -- The dashboard's commands, for this machine or for all.
   FromBus msg -> do
     st <- H.get
-    let mine m = Stage.slotOf cfg.which == Just m
+    let mine m = Stage.busNameOf cfg.which == Just m
     case msg of
       Bus.Play m | cfg.playable && mine m && not st.playing -> handleAction cfg TogglePlay
       Bus.Stop m | cfg.playable && mine m && st.playing -> handleAction cfg TogglePlay
@@ -535,7 +535,7 @@ handleAction cfg = case _ of
         pushSounding cfg
       Bus.Hello -> announce cfg
       -- Another page marked: answer with this machine as text at this moment.
-      Bus.Marked m | not (mine m.by) -> for_ (Stage.slotOf cfg.which) \machine -> do
+      Bus.Marked m | not (mine m.by) -> for_ (Stage.busNameOf cfg.which) \machine -> do
         mtext <- H.query _machine unit (SQ.AskMarkText identity)
         text <- case mtext of
           Just t -> pure (Just t)
@@ -571,7 +571,7 @@ handleAction cfg = case _ of
     -- The machine marked: ask every other open page for its machine's text.
     for_ (cfg.markOf out) \at -> do
       st <- H.get
-      for_ (Stage.slotOf cfg.which) \by -> for_ st.bus \bus ->
+      for_ (Stage.busNameOf cfg.which) \by -> for_ st.bus \bus ->
         liftEffect $ Bus.post bus (Bus.Marked { at, by })
     -- The machine armed or disarmed itself: the transport follows it, and the
     -- sounding it derives goes back down, as the Triggerfish shell does.
@@ -648,7 +648,7 @@ publishStage cfg = do
 announce :: forall o o'. Config o -> M o o' Unit
 announce cfg = do
   st <- H.get
-  for_ (Stage.slotOf cfg.which) \slot -> for_ st.bus \bus ->
+  for_ (Stage.busNameOf cfg.which) \slot -> for_ st.bus \bus ->
     liftEffect $ Bus.post bus $ Bus.State
       { machine: slot
       , alias: map _.glyph.alias st.chip

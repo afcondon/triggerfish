@@ -114,17 +114,19 @@ type Machine =
   , playable :: Boolean
   }
 
--- | The machines on the chart. On the web (trigger-fish.app) only the two
--- | that announce themselves on the tab bus and make music with no rig.
+-- | The machines on the chart. On the web (trigger-fish.app) only those that
+-- | make music with no rig.
 machines :: Array Machine
 machines =
-  if Web.onTheWeb then filter (\m -> m.slot `elem` [ "odonus", "vetula" ]) everyMachine
+  if Web.onTheWeb then filter (\m -> m.slot `elem` [ "odonus", "vetula", "melichthys" ]) everyMachine
   else everyMachine
 
 everyMachine :: Array Machine
 everyMachine =
   [ { slot: "odonus", name: "Odonus", href: "/odonus.html", target: "atlantis-odonus", playable: true }
   , { slot: "vetula", name: "Vetula", href: "/vetula.html", target: "atlantis-vetula", playable: true }
+  -- Odonus's heads over one drawn line; its page plays it in either mode
+  , { slot: "melichthys", name: "Melichthys", href: "/melichthys.html", target: "atlantis-melichthys", playable: true }
   , { slot: "balistes", name: "Balistes", href: "/balistes.html", target: "atlantis-balistes", playable: true }
   , { slot: "selene", name: "Selene", href: "/selene.html", target: "atlantis-selene", playable: true }
   , { slot: "conspicillum", name: "Conspicillum", href: "/conspicillum/", target: "atlantis-conspicillum", playable: true }
@@ -460,7 +462,8 @@ handleAction = case _ of
     st <- H.get
     let open = maybe false (isOpen st) (find (\m -> m.slot == slot) machines)
     if open then post (if play then Bus.Play slot else Bus.Stop slot)
-    else when (not play) (sendRig (RigLoops.cueLine slot "hush"))
+    -- the rig has no voice for Melichthys: nothing of it to hush there
+    else when (not play && slot /= "melichthys") (sendRig (RigLoops.cueLine slot "hush"))
 
   -- A loop's starfish: the line Limulus would send, to the rig.
   LoopToggle m k sounding ->
@@ -965,7 +968,7 @@ flowChart st =
           FlowView.Storage -> [ storageStrip ]
           FlowView.Flowing -> []) <>
     [ HH.div [ cls ("flow-chart" <> if st.allVoices then " all-voices" else "") ]
-        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle, band: Band } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: chartHidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
+        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle, band: Band } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
             ( Flow.flow
                 { mode: st.mode
                 , table: chartTable st
@@ -1027,13 +1030,12 @@ flowChart st =
     -- the stage says so; or, for Selene, the rig keeps banks the modular runs
     && (Map.lookup slot st.rigPlaying == Just true || slot == "selene" && not (null (liveBanks st)))
     && not (maybe false (isOpen st) (find (\m -> m.slot == slot) machines))
-  -- On the web the harmony patch bay is the rig's (`odonus/feeds`): Odonus
-  -- follows Vetula from its own Key strip there, so the chart shows no ports.
-  chartHidden = if Web.onTheWeb then Array.nub ([ "s-quant" ] <> st.hidden) else st.hidden
   -- The patch bay: a port for every row of the harmony matrix, the cables
   -- its routes make, and the port clicked first.
+  -- On the web the patch bay is the rig's (`odonus/feeds`): Odonus follows
+  -- Vetula from its own Key strip there, so the chart has nothing to patch.
   patch =
-    { sources: Router.rows st.router <#> \row ->
+    { sources: if Web.onTheWeb then [] else Router.rows st.router <#> \row ->
         let
           allowed = map inputWord (filter (Router.allowed row) [ HarmonyRoute.OdonusGrid, HarmonyRoute.OdonusOut ])
         in case row of
@@ -1090,7 +1092,16 @@ flowChart st =
     -- lanes' own routing.
     -- its Tidal: through the rig, or (sent to Haskell Tidal) through GHCi
     , { machine: "limulus", dest: RM.DSample { set: "d1–d16", n: 0, begin: 0, end: 100, reverse: false, gain: 100, chop: 1 }, via: if st.limulusEngine == "ghci" then Just "ghci" else Nothing }
+    -- Melichthys: its heads down Odonus's heads' routes, and its ground's
+    -- chords on its own strings
+    , { machine: "melichthys", dest: RM.DGeode { synth: "melichthys" }, via: Nothing }
     ] <> map (\dest -> { machine: "limulus", dest, via: Nothing }) drumDests
+      <> map (\dest -> { machine: "melichthys", dest, via: Nothing }) headDests
+  headDests = nubEq do
+    r <- st.table
+    case r.source of
+      RM.SOdonusHead _ -> map _.dest (filter _.on r.legs)
+      _ -> []
   drumDests = nubEq do
     r <- st.table
     case r.source of
@@ -1272,12 +1283,10 @@ topBar st =
         -- a bookmark or a link lands on it.
         , HH.nav [ cls "tabs", HP.attr (AttrName "aria-label") "Views" ]
             if Web.onTheWeb then
-            -- trigger-fish.app: the chart and the synths, Melichthys (no slot
-            -- on the tab bus, so not on the chart) and the Gazette
+            -- trigger-fish.app: the chart and the synths, and the Gazette
             [ tab (onChart FlowView.Flowing) "#" "Flow" "What plays, and where it goes."
             , tab st.mixerOpen "#geode" "Mixer" "The Geode synths' levels, sends and effects."
             , HH.a [ cls "tab", HP.href "/cenote.html", HP.target "atlantis-cenote", HP.title "Cenote: shape the Geode synths' sounds, and play them" ] [ HH.text "Cenote" ]
-            , HH.a [ cls "tab", HP.href "/melichthys.html", HP.target "atlantis-melichthys", HP.title "Melichthys: Odonus's heads over one long drawn line" ] [ HH.text "Melichthys" ]
             , HH.a [ cls "tab about", HP.href "/gazette.html", HP.target "atlantis-about" ] [ HH.text "About" ]
             ]
             else

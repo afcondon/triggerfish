@@ -22,6 +22,9 @@ const SPRITE = `<svg id="tf-fish" width="0" height="0" style="position:absolute"
     <linearGradient id="g-vetula" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#a88a2c"/><stop offset=".45" stop-color="#b99a3a"/><stop offset=".62" stop-color="#7f8d86"/><stop offset="1" stop-color="#5d7b98"/>
     </linearGradient>
+    <linearGradient id="g-melichthys" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f1817"/><stop offset=".6" stop-color="#2e2422"/><stop offset="1" stop-color="#3d3230"/>
+    </linearGradient>
     <linearGradient id="g-balistes" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#7d846a"/><stop offset="1" stop-color="#a3a88f"/>
     </linearGradient>
@@ -74,6 +77,26 @@ const SPRITE = `<svg id="tf-fish" width="0" height="0" style="position:absolute"
     <circle cx="56" cy="45" r="6" fill="#2d2716"/><circle cx="56" cy="45" r="2.6" fill="#d8c27a"/>
   </symbol>
 
+  <!-- Melichthys vidua, the pinktail: near-black, white dorsal and anal
+       fins, a rose tail with a white margin, yellow pectorals and snout.
+       (Melichthys niger, the black durgon, is Odonus niger again.) -->
+  <symbol id="sp-melichthys" viewBox="0 0 200 120">
+    <use href="#t-crescent" fill="#e48aa4"/>
+    <path d="M192,30 C182,50 182,76 192,96" fill="none" stroke="#f7f3ec" stroke-width="2.4" style="display:var(--detail,inline)"/>
+    <use href="#p-dorsal" fill="#f4f1ea"/>
+    <use href="#p-anal" fill="#f4f1ea"/>
+    <g style="display:var(--fine,inline)" fill="none" stroke="#2a2220" stroke-width="1.4">
+      <path d="M104,28 C118,16 136,20 148,42"/><path d="M104,98 C118,110 136,106 148,84"/>
+    </g>
+    <use href="#p-spine" fill="#2a2220"/>
+    <use href="#p-body" fill="url(#g-melichthys)"/>
+    <g clip-path="url(#c-body)" style="display:var(--detail,inline)">
+      <path d="M8,58 C14,52 22,54 26,62 C22,70 14,72 8,68 Z" fill="#d9a441"/>
+    </g>
+    <use href="#p-pectoral" fill="#e2b545"/>
+    <path d="M65,54 C61,60 61,68 65,74" fill="none" stroke="#120e0d" stroke-width="1.5" style="display:var(--detail,inline)"/>
+    <circle cx="56" cy="45" r="6" fill="#0d0a09"/><circle cx="56" cy="45" r="2.6" fill="#e48aa4"/>
+  </symbol>
   <!-- Balistes capriscus: olive-grey with darker saddles and blue dots. -->
   <symbol id="sp-balistes" viewBox="0 0 200 120">
     <use href="#t-crescent" fill="#6e755e"/>

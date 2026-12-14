@@ -270,8 +270,9 @@ chartOf on hot live f =
     (defaultSankeyConfig width h)
       { nodeWidth = 5.0
       -- a machine opened into its voices has its fish and name 22 above the
-      -- first of them, so the row above it needs room to clear that
-      , nodePadding = if xray then 46.0 else if Array.null openMachines then 20.0 else 44.0
+      -- first of them (its fish reaches 38 above), and the row above has its
+      -- subtitle under its bar: room for both
+      , nodePadding = if xray then 46.0 else if Array.null openMachines then 20.0 else 56.0
       , extent = { x0: left, y0: 48.0 + band + fedRoom, x1: rightEdge, y1: h - 40.0 }
       , nodeLayer = layerOf f
       , nodeSort = Just (comparing rankOf)
@@ -512,7 +513,8 @@ chartOf on hot live f =
           <> (if r.held then " · held off: Odonus has its " <> r.input <> " locked, and keeps its own" else " · unplug it in Odonus\x2019s quantisation pane")) ] ]
 
   patchBay
-    | not quantShown || xray = []
+    -- no sources to patch from (the web, which has no rig to patch): no bay
+    | not quantShown || xray || Array.null live.patch.sources = []
     | otherwise =
         mapMaybe cable live.patch.routes
           <> mapMaybe (\s -> srcPort s <#> \p ->
@@ -976,7 +978,10 @@ chartOf on hot live f =
     | otherwise = []
   -- A machine's streams, counted where they are heard: its links into the
   -- page may be control, whose width says nothing.
-  streamsOf m = foldl (+) 0 (map _.streams (filter (\l -> l.machine == m && l.to == "ears") f.links))
+  -- what it sends to be heard: to the ears, or into a Geode synth, whose
+  -- sound reaches the ears as the mix's, under no machine's name
+  streamsOf m = foldl (+) 0 (map _.streams (filter (\l -> l.machine == m && (l.to == "ears" || isGeodeSynth l.to)) f.links))
+  isGeodeSynth id = inBand id && not (id `Array.elem` [ "g:delay", "g:reverb", "g:mix" ])
   -- Who makes the notes: the page, or the rig it tells.
   playsWhere m
     | Array.any (\l -> l.machine == m && l.control && l.signal /= Recorded) f.links = "on the rig"

@@ -252,7 +252,11 @@ rigPlays m = m `elem` [ "odonus", "vetula", "balistes", "limulus" ]
 -- | Limulus always plays through the rig, whatever the mode: it sends its
 -- | lines to Architeuthis even when the machines' pages play themselves.
 modeFor :: Mode -> String -> Mode
-modeFor mode m = if m == "limulus" then Atlantis else mode
+modeFor mode m
+  | m == "limulus" = Atlantis
+  -- the rig has no voice for Melichthys: its page plays it in either mode
+  | m == "melichthys" = Solo
+  | otherwise = mode
 
 -- ---------------------------------------------------------------------------
 -- From a leg to a path
@@ -729,6 +733,7 @@ machineNames :: Array { slot :: String, name :: String, note :: String }
 machineNames =
   [ { slot: "odonus", name: "Odonus", note: "harmelodic ideas" }
   , { slot: "vetula", name: "Vetula", note: "progressions" }
+  , { slot: "melichthys", name: "Melichthys", note: "a drawn line" }
   , { slot: "balistes", name: "Balistes", note: "drums" }
   , { slot: "selene", name: "Selene", note: "polysignals" }
   , { slot: "conspicillum", name: "Conspicillum", note: "sample loupe" }

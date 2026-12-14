@@ -13,6 +13,7 @@
 -- | localStorage, not Amphora.
 module Triggerfish.Stage
   ( slotOf
+  , busNameOf
   , recordsItself
   , putLine
   ) where
@@ -38,6 +39,14 @@ slotOf = case _ of
   Con -> Just "conspicillum"
   -- no slot on the rig's stage until the rig has a voice for it
   Mel -> Nothing
+
+-- | The machine's name on the tab bus (`Binnacle.TabBus`), between this
+-- | browser's pages: its stage slot, and Melichthys, which has a page and a
+-- | place on the Dashboard but no slot on the rig's stage. Never sent to the rig.
+busNameOf :: Which -> Maybe String
+busNameOf = case _ of
+  Mel -> Just "melichthys"
+  w -> slotOf w
 
 -- | A machine whose page records its own slot, by pushing its scene with the
 -- | preset in hand beside it (Conspicillum's `conspicillum-scene`): the shell
