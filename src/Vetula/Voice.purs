@@ -23,14 +23,21 @@ module Vetula.Voice
   , chosen
   , choose
   , nextVoice
+  , MenuItem
+  , menu
+  , chooseItem
   , play
   ) where
 
 import Prelude
 
-import Data.Array (elemIndex, find, length, (!!))
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Array (elemIndex, filter, find, length, (!!))
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
+import Data.String (Pattern(..), stripPrefix)
+import Triggerfish.Geode.Firmware (Firmware(..))
+import Triggerfish.Geode.Presets as Presets
 import Data.Nullable (Nullable, toMaybe)
+import Data.Foldable (for_)
 import Effect (Effect)
 import Triggerfish.Geode as Geode
 import Triggerfish.Geode.Synth as Synth
@@ -92,6 +99,64 @@ nextVoice :: BrowserVoice -> Effect BrowserVoice
 nextVoice v = allVoices <#> \voices ->
   let i = fromMaybe 0 (elemIndex v voices)
   in fromMaybe Piano (voices !! ((i + 1) `mod` length voices))
+
+-- | One entry of the sound menu (AC, 2026-12-14): the piano, Vetula's own
+-- | synth on each of its presets (the pads first), or another synth as it
+-- | stands. `value` is what `chooseItem` takes back.
+type MenuItem = { value :: String, label :: String, group :: String, selected :: Boolean }
+
+-- | The menu as it stands: the voice chosen is the item selected, and on
+-- | Vetula's synth, the preset it is on.
+menu :: Effect (Array MenuItem)
+menu
+  | Web.onTheWeb = pure [ { value: "piano", label: "piano", group: "", selected: true } ]
+  | otherwise = do
+      v <- chosen
+      synths <- Instruments.load
+      lib <- Presets.load
+      let
+        ownName = Instruments.machineName Instruments.Vetula
+        own = find (\s -> s.name == ownName) synths
+        onOwn = voiceKey v == "geode:" <> ownName
+        firmware = maybe Obsidian _.firmware own
+        sh = Instruments.shelf Instruments.Vetula firmware lib
+        current = own >>= _.preset
+        preset group p =
+          { value: "preset:" <> p.name, label: p.name, group
+          , selected: onOwn && current == Just p.name }
+        other s =
+          { value: "geode:" <> s.name, label: s.name, group: "other synths"
+          , selected: voiceKey v == "geode:" <> s.name }
+      pure $
+        [ { value: "piano", label: "piano", group: "", selected: v == Piano } ]
+          <> map (preset "pads") sh.first
+          <> map (preset "more on vetula") sh.rest
+          <> map other (filter (\s -> s.name /= ownName) synths)
+
+-- | Choose a menu item: the piano, a synth, or a preset on Vetula's synth,
+-- | which is made if this browser has none of that name yet.
+chooseItem :: String -> Effect BrowserVoice
+chooseItem value = case stripPrefix (Pattern "preset:") value of
+  Just name -> do
+    synths <- Instruments.ensure Instruments.Vetula <$> Instruments.load
+    lib <- Presets.load
+    let
+      ownName = Instruments.machineName Instruments.Vetula
+      own = find (\s -> s.name == ownName) synths
+    case own of
+      Nothing -> pure Piano
+      Just s -> do
+        for_ (Presets.lookup s.firmware name lib) \p ->
+          Synth.save (Instruments.useSound ownName Nothing (Presets.presetSound p) synths)
+        Geode.refresh
+        let v = Geode { name: ownName, firmware: s.firmware }
+        choose v
+        pure v
+  Nothing -> do
+    voices <- allVoices
+    let v = fromMaybe Piano (find (\x -> voiceKey x == value) voices)
+    choose v
+    pure v
 
 play :: Note -> Effect Unit
 play n = chosen >>= case _ of

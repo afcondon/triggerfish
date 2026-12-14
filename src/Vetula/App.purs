@@ -533,6 +533,7 @@ type State =
   , midiName :: String
   , auditionSel :: AuditionSel      -- where the audition goes (Off/Continuo/Midi); shell-driven
   , browserVoice :: Voice.BrowserVoice  -- which voice the browser plays: the piano or a Geode firmware
+  , voiceMenu :: Array Voice.MenuItem   -- the sound menu: the piano, Vetula's pads, the other synths
   , previewChan :: Int              -- the MIDI channel chord/path AUDITION plays on (own
                                     -- routable channel, so ATLANTIS preview can be cued
                                     -- separately from the voices; 0-indexed like voices)
@@ -851,7 +852,7 @@ data Action
   | StaffDrop Event        -- a progression dropped on the staff: open it
   | VoicePulse Int         -- a note sounded on channel n: its voice's tile pulses
   | CycleSound             -- where previews sound: browser, continuo, MIDI, off
-  | CycleVoice             -- which voice the browser plays: piano, then each Geode firmware
+  | ChooseVoice String     -- the sound menu's choice (`Voice.chooseItem`)
   | SetSideDensity Int
   | LevelWheel Event Number -- the wheel over the field: step the level of detail
   | RollBass Int           -- roll the revoiced chord's bass to the next/previous chord tone
@@ -964,6 +965,7 @@ component = H.mkComponent
       , midiName: "…"
       , auditionSel: AuditionBrowser    -- the browser's voice until the rig answers (then Continuo)
       , browserVoice: Voice.Piano       -- read from the store on Initialize
+      , voiceMenu: []
       -- chord/path auditions default to the canonical Vetula channel (MIDI ch 5,
       -- where the standard config parks a pad/strings) — `playChord` sends this raw
       -- to WebMIDI, so it's the 0-indexed toWire form of the canonical constant.
@@ -1909,7 +1911,8 @@ handleActionCore = case _ of
     H.modify_ _ { perfScenes = scenes.items, sceneShelf = Just scenes.shelf }
     -- Where this viewer chose to hear auditions, if they have.
     voice <- liftEffect Voice.chosen
-    H.modify_ _ { browserVoice = voice }
+    voiceMenu <- liftEffect Voice.menu
+    H.modify_ _ { browserVoice = voice, voiceMenu = voiceMenu }
     msound <- liftEffect Store.loadSound
     for_ (msound >>= soundFromValue) \sel -> H.modify_ _ { auditionSel = sel, soundChosen = true }
     -- Announce the opening stage so the shell can write a COMPLETE URL from a cold
@@ -2135,11 +2138,10 @@ handleActionCore = case _ of
     setSound nxt
 
 
-  CycleVoice -> do
-    s <- H.get
-    nxt <- liftEffect (Voice.nextVoice s.browserVoice)
-    liftEffect (Voice.choose nxt)
-    H.modify_ _ { browserVoice = nxt }
+  ChooseVoice value -> do
+    v <- liftEffect (Voice.chooseItem value)
+    voiceMenu <- liftEffect Voice.menu
+    H.modify_ _ { browserVoice = v, voiceMenu = voiceMenu }
 
   MidiReady mout nm ->
     H.modify_ _ { midiOut = mout, midiName = nm }
@@ -4484,8 +4486,14 @@ soundControls st =
     -- the browser's voice, only while previews sound there
     <> (if st.auditionSel == AuditionBrowser then
           [ barGroup ink
-              [ barBtn ink (st.browserVoice /= Voice.Piano) (Voice.voiceLabel st.browserVoice)
-                  ("the browser's voice: " <> Voice.voiceTitle st.browserVoice <> " \x00b7 click for the next: the piano, then each Geode synth") CycleVoice ] ]
+              ( [ voiceSelect ink st ]
+                  <> case st.browserVoice of
+                    Voice.Geode g ->
+                      [ HH.a [ HP.href ("cenote.html#" <> g.name), HP.target "cenote"
+                             , HP.title ("the knobs, envelopes and LFOs of " <> g.name <> ", in Cenote")
+                             , HP.style ("padding: 4px 10px; font-size: 12px; text-decoration: none; " <> (if ink then "color: #111111;" else "color: #5a5240;")) ]
+                          [ HH.text "tweak" ] ]
+                    Voice.Piano -> [] ) ]
         else [])
   where
   -- on the score, its engraving ink (CR-15)
@@ -4516,6 +4524,24 @@ previewControls st = case st.stage of
 barGroup :: forall m. Boolean -> Array (H.ComponentHTML Action Slots m) -> H.ComponentHTML Action Slots m
 barGroup ink = HH.div [ HP.style ("display: flex; border-radius: 5px; overflow: hidden; box-shadow: 0 1px 2px #0000000d; "
                                     <> (if ink then "border: 1px solid #111111; background: #ffffff;" else "border: 1px solid #d8cfb6; background: #fbf8f0;")) ]
+
+-- | The sound menu: the piano, Vetula's own synth on each preset (pads
+-- | first), the other synths (AC, 2026-12-14; was a button cycling through
+-- | the piano and every synth).
+voiceSelect :: forall m. Boolean -> State -> H.ComponentHTML Action Slots m
+voiceSelect ink st =
+  HH.select
+    [ HP.title ("the browser's voice: " <> Voice.voiceTitle st.browserVoice)
+    , HE.onValueChange ChooseVoice
+    , HP.style ("border: none; padding: 4px 8px; font-size: 12px; cursor: pointer; font-family: inherit; "
+                 <> (if ink then "background: #ffffff; color: #111111;" else "background: #fbf8f0; color: #5a5240;")) ]
+    (Array.concatMap group groups)
+  where
+  groups = Array.nub (map _.group st.voiceMenu)
+  item i = HH.option [ HP.value i.value, HP.selected i.selected ] [ HH.text i.label ]
+  group g =
+    let items = map item (Array.filter (\i -> i.group == g) st.voiceMenu)
+    in if g == "" then items else [ HH.optgroup [ HP.prop (HH.PropName "label") g ] items ]
 
 barBtn :: forall m. Boolean -> Boolean -> String -> String -> Action -> H.ComponentHTML Action Slots m
 barBtn ink on label tip act =

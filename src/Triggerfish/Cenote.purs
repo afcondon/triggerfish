@@ -18,7 +18,7 @@ import Prelude
 import Data.Array (filter, findIndex, mapWithIndex, null, range, (!!))
 import Data.Array as Array
 import Data.Foldable (foldl, for_)
-import Data.Int (round, toNumber)
+import Data.Int (fromString, round, toNumber)
 import Effect (Effect)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Effect.Aff (Milliseconds(..), attempt, delay)
@@ -202,11 +202,17 @@ handleAction = case _ of
       liftEffect (Geode.followTempo t)
       H.modify_ _ { bpm = t }
 
-  -- `#mica` opens on Mica's chamber, on whichever tab holds it
+  -- `#mica` opens on Mica's chamber, on whichever tab holds it; `#odonus/3`
+  -- on part 3 of a parts synth (a machine's SOUND modal links so)
   FromHash h -> do
     st <- H.get
-    for_ (Synth.find h st.synths) \s -> do
+    let
+      { name, part } = case Str.split (Str.Pattern "/") h of
+        [ n, p ] -> { name: n, part: fromString p }
+        _ -> { name: h, part: Nothing }
+    for_ (Synth.find name st.synths) \s -> do
       H.modify_ _ { tab = if isKit s.firmware then Kits else Synths }
+      for_ part \n -> when (isParts s.firmware) (H.modify_ \x -> x { parts = Object.insert s.name n x.parts })
       handleAction (Jump s.name)
 
   ShowTab t -> do

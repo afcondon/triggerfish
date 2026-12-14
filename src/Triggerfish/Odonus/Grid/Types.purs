@@ -32,6 +32,8 @@ import Triggerfish.Clips.Kept as ClipsKept
 import Triggerfish.Library as Library
 import Triggerfish.Amphora (LibItem)
 import Prelude
+import Triggerfish.Geode.Presets as GeodePresets
+import Triggerfish.Geode.Synth (Synth)
 
 
 import Data.Array (length)
@@ -401,6 +403,9 @@ type State =
                              -- construction (no more +1-step / +1-beat flam on Push).
   , unisonMask :: Int           -- which groups UNISON copies from head I
   , voicesOpen :: Boolean       -- the VOICES modal is showing
+  , soundOpen :: Boolean        -- the SOUND modal is showing
+  -- the synths and presets the SOUND modal shows, read when it opens
+  , soundLib :: { synths :: Array Synth, presets :: Array GeodePresets.Preset }
   -- the last FORM stamped: its name, the pattern head I read when it was laid
   -- (a form is written in head I's reading order), and the notes it wrote, so
   -- the shelf can say "written for I's DIAGONAL" while the grid still holds it
@@ -499,6 +504,9 @@ data Action
   | ToggleUnisonGroup Int   -- a group's bit
   | SetUnisonMask Int       -- ALL or NONE
   | ToggleVoicesModal
+  | ToggleSoundModal
+  | HeadPreset Int String   -- a head's sound: a preset of its synth (or part)
+  | PlayHere (Array Int)    -- these heads on their parts of the odonus synth
   | SetVoicesText String    -- a VOICES strategy as its text; "off" clears
   | SetHeadRestart Int Boolean  -- head, its pattern restarting with its ring
   | SetHeadInvert Int Boolean   -- head, its melody upside down

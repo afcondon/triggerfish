@@ -88,6 +88,11 @@ import Triggerfish.Odonus.View.Scope (scopePanel)
 import Triggerfish.Odonus.View.Playheads (playheadsPanel)
 import Triggerfish.Odonus.View.Playheads as Playheads
 import Triggerfish.Odonus.View.Voices (voicesModal)
+import Triggerfish.Odonus.View.Sound as Sound
+import Data.Array as Array
+import Triggerfish.Geode.Instruments as Instruments
+import Triggerfish.Geode.Presets as Presets
+import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Ui.Euclid as Euclid
 import Triggerfish.Odonus.View.Grid (gridPanel)
 import Triggerfish.Odonus.View.Replay (replayPanel)
@@ -146,7 +151,7 @@ component material =
         , vcoTables: []
         , swing: 0.0, velHumanize: 12
         , gen: map (\k -> { kind: k, on: false, rate: genDefaultRate k, amt: genDefaultAmt k }) genKinds
-        , genSpread: 0.5, genBias: 0.5, genSeed: Marbles.seedFrom 1, genFrozen: false, unisonMask: 59, voicesOpen: false, stamped: Nothing, pending: [], nextModelStep: 0
+        , genSpread: 0.5, genBias: 0.5, genSeed: Marbles.seedFrom 1, genFrozen: false, unisonMask: 59, voicesOpen: false, soundOpen: false, soundLib: { synths: [], presets: [] }, stamped: Nothing, pending: [], nextModelStep: 0
         -- SOURCE folds away by default: the dedicated TIDAL tab is the
         -- one-stop view of the whole setup; Odonus's own eDSL pane is for
         -- when you want to inspect just this module.
@@ -298,6 +303,10 @@ handleQuery = case _ of
             , icons: [ { icon: "snowflake", color: if frozen then "#2b5878" else "#3f3c33" } ]
             , active: frozen, attention: false
             , tip: "hold every generator still (their settings kept), to hear or save a moment before it drifts" }
+          , { id: "sound", label: "SOUND"
+            , icons: [ { icon: "music", color: "#3f3c33" } ]
+            , active: false, attention: false
+            , tip: "what each head sounds like: a preset per head, on its part of the odonus synth" }
           , { id: "voices", label: "VOICES"
             , icons: [ { icon: "layer-group", color: if voicesOn then "#7a5a1c" else "#3f3c33" } ]
             , active: voicesOn, attention: false
@@ -306,6 +315,7 @@ handleQuery = case _ of
   BarAction act next -> do
     when (act == "chip:freeze") (handleAction ToggleFreeze)
     when (act == "chip:voices") (handleAction ToggleVoicesModal)
+    when (act == "chip:sound") (handleAction ToggleSoundModal)
     pure (Just next)
   BrowserDrop _ next -> pure (Just next)
   BrowserRename i name next -> do
@@ -1178,6 +1188,41 @@ dispatch = case _ of
     st <- H.get
     unless (tapBounced "voicesModal" st) $
       H.modify_ (markTap "voicesModal" >>> \s -> s { voicesOpen = not s.voicesOpen })
+  ToggleSoundModal -> do
+    st <- H.get
+    unless (tapBounced "soundModal" st) do
+      unless st.soundOpen readSoundLib
+      H.modify_ (markTap "soundModal" >>> \s -> s { soundOpen = not s.soundOpen })
+  HeadPreset h name -> do
+    st <- H.get
+    let
+      heads = Sound.headSounds st.routing st.soundLib.synths st.soundLib.presets
+      chosen = do
+        hs <- Array.index heads h
+        synth <- hs.synth
+        p <- Array.find (\x -> x.name == name) (hs.shelf.first <> hs.shelf.rest)
+        pure (Instruments.useSound synth hs.part (Presets.presetSound p) st.soundLib.synths)
+    for_ chosen \xs -> do
+      liftEffect (Synth.save xs *> Geode.refresh)
+      readSoundLib
+  PlayHere hs -> do
+    st <- H.get
+    let
+      synths = Instruments.ensure Instruments.Odonus st.soundLib.synths
+      here = RM.DGeode { synth: Instruments.machineName Instruments.Odonus }
+      move t h =
+        let
+          src = RM.SOdonusHead h
+          others = map (\l -> if l.dest == here then l { on = true } else l { on = false }) (RM.legsFor t src)
+          legs = if Array.any (\l -> l.dest == here) others then others else Array.snoc others (RM.newLeg src here)
+        in RM.setLegs src legs t
+      tbl = Array.foldl move st.routing hs
+    when (Array.length synths /= Array.length st.soundLib.synths) $
+      liftEffect (Synth.save synths *> Geode.refresh)
+    liftEffect (RStore.save tbl)
+    H.modify_ _ { routing = tbl }
+    pushRouting
+    readSoundLib
   SetVoicesText t -> do
     st <- H.get
     unless (tapBounced "voices" st) do
@@ -2121,6 +2166,7 @@ render s =
                 Line -> [ linePanel s ] )
         Review -> replayPanel s
     , if s.voicesOpen then voicesModal (effectiveSim s).odo else HH.text ""
+    , if s.soundOpen then Sound.soundModal (Sound.headSounds s.routing s.soundLib.synths s.soundLib.presets) else HH.text ""
     ]
 
 -- | **The page's surfaces, by machine** (AC, 2026-11-16): the views paint
@@ -2158,6 +2204,13 @@ lineTable items jack = case RM.es9JackVco jack of
 -- | the ports that exist (`Routing.Out.voiceRouting`). Not before MIDI access
 -- | arrives: with no ports known every leg resolves to nothing, and pushing
 -- | that would silence the rig.
+-- | The synths and presets as stored, for the SOUND modal.
+readSoundLib :: forall o m. MonadAff m => H.HalogenM State Action Slots o m Unit
+readSoundLib = do
+  synths <- liftEffect Instruments.load
+  presets <- liftEffect Presets.load
+  H.modify_ _ { soundLib = { synths, presets } }
+
 pushRouting :: forall o m. MonadAff m => H.HalogenM State Action Slots o m Unit
 pushRouting = do
   st <- H.get
