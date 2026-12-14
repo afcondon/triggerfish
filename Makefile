@@ -56,6 +56,27 @@ static-apps: gpl-free
 	  echo "✓ $$d"; \
 	done
 
+# Solo on one site: the Dashboard and every page that makes music with no rig,
+# side by side at trigger-fish.app, laid out as :3023 lays them out so their
+# links to one another hold. One origin is what lets the pages hear each other
+# (the tab bus, Odonus following Vetula's harmony), which separate subdomains
+# never can. One Geode distribution serves them all. Beside the apex's own
+# index.html (the landing page) and the Gazette, which this leaves alone.
+SOLO = Dashboard:dashboard Vetula:vetula Odonus:odonus Melichthys:melichthys Cenote:cenote
+SOLO_TO = $(SITES)/triggerfish
+.PHONY: static-solo
+static-solo: gpl-free
+	spago build
+	@for p in $(SOLO); do \
+	  m=$${p%%:*}; f=$${p##*:}; \
+	  spago bundle --module Triggerfish.$$m.Main --minify --outfile $(SOLO_TO)/$$f.js || exit 1; \
+	  perl -0pe 's#<head>#<head>\n  <!-- the web build: reach for nothing on the visitor machine unasked (Triggerfish.Web) -->\n  <script>window.TRIGGERFISH_WEB = true;</script>#' public/$$f.html > $(SOLO_TO)/$$f.html; \
+	done
+	@cp public/halogen-widgets.css public/favicon.svg $(SOLO_TO)/
+	@$(MAKE) --no-print-directory static-geode GEODE_TO=$(SOLO_TO)/geode
+	@node scripts/stamp.mjs $(foreach p,$(SOLO),$(SOLO_TO)/$(lastword $(subst :, ,$(p))).html)
+	@echo "✓ $(SOLO_TO): $(foreach p,$(SOLO),$(lastword $(subst :, ,$(p))).html)"
+
 # Geode's distribution (geode-web's web/, every file its version.json lists,
 # and the two it imports from), at /geode/ on a static site, where the page
 # loads its synths (Triggerfish.Geode's `distribution`): each machine plays
