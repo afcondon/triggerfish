@@ -1,7 +1,9 @@
--- | **A parts synth seen one part at a time** (geode-web's `obsidian-parts`).
+-- | **A parts synth seen one part at a time** (geode-web's `obsidian-parts`
+-- | and `mixed-parts`).
 -- |
--- | Each part is an Obsidian sound (`Synth.Part`), so Cenote shows the chosen
--- | part as if it were an Obsidian synth: the same sheet, modulation, presets
+-- | Each part is a sound on its engine (`Synth.Part`): always Obsidian on
+-- | `obsidian-parts`, and Obsidian, Beryl, Opal or Calcite on `mixed-parts`.
+-- | Cenote shows the chosen part as if it were a synth of its engine: the same sheet, modulation, presets
 -- | and Twister page, on a VIEW of the synth, and every edit made to the view
 -- | is written back into that part. Nothing that edits a synth needs to know
 -- | parts exist.
@@ -11,6 +13,10 @@
 -- | a preset is a sound and does not move it.
 module Triggerfish.Geode.Parts
   ( soundParams
+  , soundParamsOf
+  , moduleName
+  , engineOf
+  , withEngine
   , partVoice
   , placeParams
   , paramName
@@ -35,7 +41,7 @@ import Data.Int (round, toNumber)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Tuple (Tuple(..))
 import Foreign.Object as Object
-import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey, isParts)
+import Triggerfish.Geode.Firmware (Firmware(..), enginePrefix, engineValue, firmwareKey, isParts, partEngines)
 import Triggerfish.Geode.Panels (Panels, paramsOf)
 import Triggerfish.Geode.Synth (Part, Patch, Synth, newPart, partCount)
 import Triggerfish.Geode.Tween as Tween
@@ -44,6 +50,40 @@ import Triggerfish.Geode.Tween as Tween
 -- | tweens to another (`Geode.Tween`).
 soundParams :: Array String
 soundParams = [ "bank", "slot", "harmonics", "timbre", "morph", "decay", "fold", "detune", "tween" ]
+
+-- | The params of an engine's that a part takes, by the engine's own names.
+-- | What a part does not take is the host's (a Rings' V/OCT and its tonic)
+-- | or the module's (`level`, `pan`, `out`, Obsidian's `voices`).
+soundParamsOf :: Firmware -> Array String
+soundParamsOf = case _ of
+  Obsidian -> soundParams
+  Beryl -> [ "structure", "brightness", "damping", "position", "model", "polyphony" ]
+  Opal -> [ "registration", "attack", "decay", "sustain", "release", "velocity", "detune", "width", "tone", "fx", "fx_amount" ]
+  Calcite -> [ "tuning", "chord", "brightness", "damping", "position", "tonic", "temper", "model", "pitch_mode", "tintinnabuli" ]
+  _ -> []
+
+-- | Part `n`'s param `p`, on engine `e`, as the module of firmware `f` names
+-- | it: `part3.timbre` on `obsidian-parts`; on `mixed-parts` a place keeps
+-- | its name (`part3.pan`), and a sound's takes its engine's
+-- | (`part3.opal_release`, `part3.obsidian_voices`).
+moduleName :: Firmware -> Firmware -> Int -> String -> String
+moduleName f e n p
+  | f /= MixedParts = paramName n p
+  | p `Array.elem` [ "level", "pan", "out", "engine" ] = paramName n p
+  | p == "voices" = paramName n "obsidian_voices"
+  | otherwise = paramName n (enginePrefix e <> "_" <> p)
+
+-- | The engine part `n` plays: Obsidian for any part of `obsidian-parts`.
+engineOf :: Synth -> Int -> Firmware
+engineOf s n = maybe Obsidian _.engine (Array.index s.parts (n - 1))
+
+-- | Part `n` on engine `e` with `sound`, its preset's: a part keeps its
+-- | place; only `mixed-parts` changes engine.
+withEngine :: Int -> Firmware -> Synth -> Synth
+withEngine n e s
+  | s.firmware == MixedParts && e `Array.elem` partEngines =
+      s { parts = fromMaybe s.parts (Array.modifyAt (n - 1) (_ { engine = e }) s.parts) }
+  | otherwise = s
 
 -- | What reaches a part in the module: its sound, and the tween's second
 -- | voice, which the tween sets.
@@ -64,7 +104,7 @@ placeParams = [ "level", "pan", "voices", "out" ]
 paramName :: Int -> String -> String
 paramName n p = "part" <> show n <> "." <> p
 
--- | Part `n` of a parts synth as an Obsidian synth: its sound, under the
+-- | Part `n` of a parts synth as a synth of its engine: its sound, under the
 -- | synth's name, with as many voices as the part takes. Any other synth is
 -- | itself.
 view :: Int -> Synth -> Synth
@@ -72,7 +112,7 @@ view n s
   | isParts s.firmware =
       let part = fromMaybe newPart (Array.index s.parts (n - 1))
       in s
-           { firmware = Obsidian
+           { firmware = part.engine
            , patch = part.patch
            , mod = part.mod
            , preset = part.preset
@@ -83,17 +123,22 @@ view n s
   | otherwise = s
 
 -- | Write an edited view back into part `n` of the synth it was made from.
--- | Its voices are the part's, at most 4.
+-- | Its voices are the part's, at most 4. A view put on another engine (a
+-- | preset of Opal's chosen for a part of `mixed-parts`) moves the part to
+-- | it; a part of `obsidian-parts` stays Obsidian.
 unview :: Int -> Synth -> Synth -> Synth
 unview n orig v
   | isParts orig.firmware =
       orig
-        { parts = fromMaybe orig.parts (Array.updateAt (n - 1) ({ patch: v.patch, mod: v.mod, preset: v.preset, tween: v.tween } :: Part) orig.parts)
+        { parts = fromMaybe orig.parts (Array.updateAt (n - 1) ({ engine: viewEngine n orig v, patch: v.patch, mod: v.mod, preset: v.preset, tween: v.tween } :: Part) orig.parts)
         , patch =
             if v.voices == partVoices n orig then orig.patch
             else Object.insert (paramName n "voices") (toNumber (clamp 1 4 v.voices)) orig.patch
         }
   | otherwise = v
+
+viewEngine :: Int -> Synth -> Synth -> Firmware
+viewEngine n orig v = if orig.firmware == MixedParts && v.firmware `Array.elem` partEngines then v.firmware else engineOf orig n
 
 partVoices :: Int -> Synth -> Int
 partVoices n s = maybe 1 round (Object.lookup (paramName n "voices") s.patch)
@@ -116,32 +161,53 @@ modulePatch :: Synth -> Patch
 modulePatch s
   | s.firmware == Obsidian = Tween.effective { bank: 0, slot: 0 } s.patch s.tween
   | isParts s.firmware =
-      Object.union (Object.fromFoldable (Array.concat (Array.mapWithIndex partSound s.parts)))
-        (Object.union s.patch defaultOuts)
+      Object.union (Object.fromFoldable (Array.concat (Array.mapWithIndex (partSound s.firmware) s.parts)))
+        (Object.union (placed s) defaultOuts)
   | otherwise = s.patch
+
+-- | The synth's own patch (its parts' places), by the module's names.
+placed :: Synth -> Patch
+placed s
+  | s.firmware == MixedParts = Object.fromFoldable (map (\(Tuple k v) -> Tuple (placeName k) v) (Object.toUnfoldable s.patch :: Array (Tuple String Number)))
+  | otherwise = s.patch
+
+-- | `partN.voices`, as the synth keeps it, is `partN.obsidian_voices` on
+-- | `mixed-parts`.
+placeName :: String -> String
+placeName k = case Array.find (\n -> k == paramName n "voices") (Array.range 1 partCount) of
+    Just n -> paramName n "obsidian_voices"
+    Nothing -> k
 
 -- | Every part on its default output (`defaultOut`), under the synth's own.
 defaultOuts :: Patch
 defaultOuts = Object.fromFoldable (Array.range 1 partCount <#> \n -> Tuple (paramName n "out") (toNumber (defaultOut n)))
 
--- | Part `i` (from 0)'s sound, by the module's names.
-partSound :: Int -> Part -> Array (Tuple String Number)
-partSound i part =
-  let sound = Tween.effective (partVoice (i + 1)) part.patch part.tween
-  in Array.mapMaybe (\p -> Object.lookup p sound <#> \v -> Tuple (paramName (i + 1) p) v) moduleSoundParams
+-- | Part `i` (from 0)'s sound, by the names of the module of firmware `f`;
+-- | on `mixed-parts`, with the engine it plays.
+partSound :: Firmware -> Int -> Part -> Array (Tuple String Number)
+partSound f i part =
+  let
+    n = i + 1
+    sound
+      | part.engine == Obsidian = Tween.effective (partVoice n) part.patch part.tween
+      | otherwise = part.patch
+    params = if part.engine == Obsidian then moduleSoundParams else soundParamsOf part.engine
+    engine = if f == MixedParts then [ Tuple (paramName n "engine") (engineValue part.engine) ] else []
+  in engine <> Array.mapMaybe (\p -> Object.lookup p sound <#> \v -> Tuple (moduleName f part.engine n p) v) params
 
 -- | Every jacked param, by the module's names.
 moduleJacks :: Synth -> Array String
 moduleJacks s
-  | isParts s.firmware = Array.concat (Array.mapWithIndex (\i part -> map (paramName (i + 1)) (Object.keys part.mod.jacks)) s.parts)
+  | isParts s.firmware = Array.concat (Array.mapWithIndex (\i part -> map (moduleName s.firmware part.engine (i + 1)) (Object.keys part.mod.jacks)) s.parts)
   | otherwise = Object.keys s.mod.jacks
 
--- | The firmwares' params with Obsidian's cut down to what a part takes, for
--- | drawing a view: its sheet and its Twister page show only knobs that
+-- | The firmwares' params with each engine's cut down to what a part takes,
+-- | for drawing a view: its sheet and its Twister page show only knobs that
 -- | sound.
 partPanels :: Panels -> Panels
-partPanels ps =
-  Object.insert (firmwareKey Obsidian) (Array.filter (\p -> p.name `Array.elem` soundParams) (paramsOf Obsidian ps)) ps
+partPanels ps = Array.foldl cut ps partEngines
+  where
+  cut acc e = Object.insert (firmwareKey e) (Array.filter (\p -> p.name `Array.elem` soundParamsOf e) (paramsOf e ps)) acc
 
 -- | Which part a source's notes play: Odonus's head n (from 0) plays part
 -- | n + 1; anything else plays part 1.

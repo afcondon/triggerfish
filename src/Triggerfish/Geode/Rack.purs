@@ -32,7 +32,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, ownsVoices)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, ownsVoices)
 import Reef.Balistes.Kit (canonKit, laneNote)
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
 import Triggerfish.Geode.Synth (Synth)
@@ -159,7 +159,9 @@ synthSheet cb panels s =
     HH.div [ cls "matrix-sheet geode-sheet" ]
       [ head cb (Just s.name) (s.name <> maybe "" (\n -> " · part " <> show n) cb.part <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
       , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware) ]
-      , HH.div [ cls "geode-pool" ]
+      -- a count of voices only where it means one: not on a part playing
+      -- another engine than Obsidian, nor on Opal, which keeps its own
+      , if (isJust cb.part && s.firmware /= Obsidian) || s.firmware == Opal then HH.text "" else HH.div [ cls "geode-pool" ]
           ( [ HH.span [ cls "field" ] [ HH.text "voices" ]
             , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices - 1)), HP.disabled (s.voices <= Synth.minVoices) ] [ HH.text "−" ]
             , HH.span [ cls "val" ] [ HH.text (show s.voices) ]

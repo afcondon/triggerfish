@@ -65,7 +65,7 @@ import Reef.Calibration (Table)
 import Reef.Render as Render
 import Effect.Console as Console
 import Reef.Protocol (decodeTagged, encodeInput, encodeSim, encodeTagged)
-import Data.String (Pattern(..), stripPrefix, trim) as Str
+import Data.String (Pattern(..), drop, indexOf, stripPrefix, take, trim) as Str
 import Web.Event.Event (EventType(..), preventDefault)
 import Web.Event.EventTarget (addEventListener, eventListener, removeEventListener)
 import Web.HTML (window)
@@ -89,6 +89,7 @@ import Triggerfish.Odonus.View.Playheads as Playheads
 import Triggerfish.Odonus.View.Voices (voicesModal)
 import Triggerfish.Odonus.View.Sound as Sound
 import Data.Array as Array
+import Triggerfish.Geode.Firmware (firmwareKey)
 import Triggerfish.Geode.Instruments as Instruments
 import Triggerfish.Geode.Presets as Presets
 import Triggerfish.Geode.Synth as Synth
@@ -149,7 +150,7 @@ component material =
         , vcoTables: []
         , swing: 0.0, velHumanize: 12
         , gen: map (\k -> { kind: k, on: false, rate: genDefaultRate k, amt: genDefaultAmt k }) genKinds
-        , genSpread: 0.5, genBias: 0.5, genSeed: Marbles.seedFrom 1, genFrozen: false, unisonMask: 59, voicesOpen: false, soundOpen: false, soundLib: { synths: [], presets: [] }, stamped: Nothing, pending: [], nextModelStep: 0
+        , genSpread: 0.5, genBias: 0.5, genSeed: Marbles.seedFrom 1, genFrozen: false, unisonMask: 59, voicesOpen: false, soundOpen: false, soundCurious: false, soundLib: { synths: [], presets: [] }, stamped: Nothing, pending: [], nextModelStep: 0
         -- SOURCE folds away by default: the dedicated TIDAL tab is the
         -- one-stop view of the whole setup; Odonus's own eDSL pane is for
         -- when you want to inspect just this module.
@@ -1177,18 +1178,28 @@ dispatch = case _ of
     unless (tapBounced "soundModal" st) do
       unless st.soundOpen readSoundLib
       H.modify_ (markTap "soundModal" >>> \s -> s { soundOpen = not s.soundOpen })
-  HeadPreset h name -> do
+  HeadPreset h value -> do
     st <- H.get
     let
-      heads = Sound.headSounds st.routing st.soundLib.synths st.soundLib.presets
+      heads = Sound.headSounds st.soundCurious st.routing st.soundLib.synths st.soundLib.presets
       chosen = do
         hs <- Array.index heads h
         synth <- hs.synth
-        p <- Array.find (\x -> x.name == name) (hs.shelf.first <> hs.shelf.rest)
-        pure (Instruments.useSound synth hs.part (Presets.presetSound p) st.soundLib.synths)
+        i <- Str.indexOf (Str.Pattern ":") value
+        let key = Str.take i value
+            name = Str.drop (i + 1) value
+        g <- Array.find (\x -> firmwareKey x.engine == key && Array.any (\p -> p.name == name) x.presets) hs.groups
+        p <- Array.find (\x -> x.name == name) g.presets
+        let snd = Presets.presetSound p
+        pure case hs.part of
+          -- a part moves to the sound's engine (a part of `obsidian-parts`
+          -- is offered only Obsidian's, so it stays)
+          Just n -> Instruments.useEngineSound synth n g.engine snd st.soundLib.synths
+          Nothing -> Instruments.useSound synth Nothing snd st.soundLib.synths
     for_ chosen \xs -> do
       liftEffect (Synth.save xs *> Geode.refresh)
       readSoundLib
+  RevealCalcite -> H.modify_ _ { soundCurious = true }
   PlayHere hs -> do
     st <- H.get
     let
@@ -2128,7 +2139,7 @@ render s =
                 Line -> [ linePanel s ] )
         Review -> replayPanel s
     , if s.voicesOpen then voicesModal (effectiveSim s).odo else HH.text ""
-    , if s.soundOpen then Sound.soundModal (Sound.headSounds s.routing s.soundLib.synths s.soundLib.presets) else HH.text ""
+    , if s.soundOpen then Sound.soundModal (Sound.headSounds s.soundCurious s.routing s.soundLib.synths s.soundLib.presets) else HH.text ""
     ]
 
 -- | **The page's surfaces, by machine** (AC, 2026-11-16): the views paint

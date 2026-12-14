@@ -100,10 +100,12 @@ import Effect.Unsafe (unsafePerformEffect)
 import Foreign.Object as Object
 import Geode.Audio (At(..), AudioContext, Distribution(..), Seconds(..), class Panel)
 import Geode.Audio as GA
+import Geode.Beryl as Beryl
 import Geode.Calcite as Calcite
 import Geode.Galena as Galena
 import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
+import Geode.MixedParts as MP
 import Geode.ObsidianParts as OP
 import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Tween as Tween
@@ -168,6 +170,11 @@ realise = case _ of
   ObsidianKit -> { lo: 0, hi: 127, setup: [], driven: [] }
   -- a part's pitch is its note's, and nothing else is the host's
   ObsidianParts -> plaits 24 96 []
+  -- a part's pitch is its note's on every engine (a Rings engine's V/OCT
+  -- about its own fixed FREQUENCY or tonic)
+  MixedParts -> { lo: 0, hi: 127, setup: [], driven: [] }
+  -- Rings as it ships: V/OCT above FREQUENCY, the note at V/OCT 0
+  Beryl -> rings (GA.paramName Beryl.VOct) (GA.paramName Beryl.StrumPatched) (GA.paramName Beryl.Frequency)
   -- Opal plays any note it is given, and keeps its own envelopes
   Opal -> { lo: 0, hi: 127, setup: [], driven: [] }
   where
@@ -413,6 +420,17 @@ load ctx s = case s.firmware of
   Calcite -> named (Proxy :: Proxy (Named "calcite"))
   ObsidianKit -> named (Proxy :: Proxy (Named "obsidian-kit"))
   Opal -> named (Proxy :: Proxy (Named "opal"))
+  Beryl -> named (Proxy :: Proxy (Named "beryl"))
+  MixedParts -> do
+    i <- GA.load distribution ctx (Proxy :: Proxy MP.Param)
+    let
+      onPart n f = for_ (MP.part n) f
+      m = { set: \name v at -> for_ (Map.lookup name mixedParams) \p -> GA.set i p v at
+          , noteOn: \pitch v at -> GA.noteOn i pitch (GA.Velocity v) at
+          , noteOff: \pitch at -> GA.noteOff i pitch at
+          , noteOnPart: \n pitch v at -> onPart n \pt -> MP.noteOnPart i pt pitch (GA.Velocity v) at
+          , noteOffPart: \n pitch at -> onPart n \pt -> MP.noteOffPart i pt pitch at }
+    ready i m
   ObsidianParts -> do
     i <- GA.load distribution ctx (Proxy :: Proxy OP.Param)
     let
@@ -631,15 +649,14 @@ tick = Ref.read state.context >>= traverse_ \ctx -> do
           from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
           n = Int.floor ((now + horizon - from) / step)
           times = map (\k -> from + toNumber k * step) (Array.range 0 (n - 1))
-          specs = GeodePanels.paramsOf Obsidian panels
         when (n > 0) do
           Ref.modify_ (Map.insert name (from + toNumber n * step)) state.scheduled
           for_ (Array.head modules) \m -> for_ (Array.mapWithIndex Tuple l.synth.parts) \(Tuple i part) ->
             when (Modulation.hasJacks part.mod) $ for_ times \t ->
               let
-                sound = { specs, allowed: (_ `elem` Parts.soundParams), patch: part.patch, tween: part.tween, mod: part.mod }
+                sound = { specs: GeodePanels.paramsOf part.engine panels, allowed: (_ `elem` Parts.soundParamsOf part.engine), patch: part.patch, tween: part.tween, mod: part.mod }
                 srcAt src = Modulation.sourceAt part.mod { bpm, voice: 0, strike: join (l.strikes !! i) } t src
-              in for_ (soundAt sound srcAt) \(Tuple p v) -> m.set (Parts.paramName (i + 1) p) v (At (Seconds t))
+              in for_ (soundAt sound srcAt) \(Tuple p v) -> m.set (Parts.moduleName l.synth.firmware part.engine (i + 1) p) v (At (Seconds t))
       Ready modules | Modulation.hasJacks l.synth.mod -> do
         let
           from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
@@ -716,6 +733,20 @@ close l = case l.rack of
 -- | geode-audio types it; a name it does not have is nothing.
 partsParam :: String -> Maybe OP.Param
 partsParam name = Map.lookup name partsParams
+
+-- | A `mixed-parts` module's params by name (`part3.opal_release`, `gain`).
+mixedParams :: Map String MP.Param
+mixedParams = Map.fromFoldable (map (\p -> Tuple (GA.paramName p) p) (Array.cons MP.Gain perPart))
+  where
+  perPart = do
+    n <- Array.range 1 Synth.partCount
+    pt <- Array.fromFoldable (MP.part n)
+    pp <- [ MP.Engine, MP.Level, MP.Pan, MP.Out
+          , MP.ObsidianBank, MP.ObsidianSlot, MP.ObsidianHarmonics, MP.ObsidianTimbre, MP.ObsidianMorph, MP.ObsidianDecay, MP.ObsidianFold, MP.ObsidianDetune, MP.ObsidianVoices, MP.ObsidianBankB, MP.ObsidianSlotB, MP.ObsidianTween
+          , MP.BerylStructure, MP.BerylBrightness, MP.BerylDamping, MP.BerylPosition, MP.BerylResonator, MP.BerylPolyphony
+          , MP.OpalRegistration, MP.OpalAttack, MP.OpalDecay, MP.OpalSustain, MP.OpalRelease, MP.OpalVelocity, MP.OpalDetune, MP.OpalWidth, MP.OpalTone, MP.OpalFx, MP.OpalFxAmount
+          , MP.CalciteTuning, MP.CalciteChord, MP.CalciteBrightness, MP.CalciteDamping, MP.CalcitePosition, MP.CalciteTonic, MP.CalciteTemper, MP.CalciteResonator, MP.CalcitePitchMode, MP.CalciteTintinnabuli ]
+    pure (MP.PartParam pt pp)
 
 partsParams :: Map String OP.Param
 partsParams = Map.fromFoldable (map (\p -> Tuple (GA.paramName p) p) (Array.cons OP.Gain perPart))

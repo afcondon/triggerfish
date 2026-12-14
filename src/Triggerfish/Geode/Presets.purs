@@ -157,8 +157,22 @@ starters = case _ of
     , preset Opal "glass organ" [ "registration" /\ 0.85, "attack" /\ 0.3, "sustain" /\ 0.9, "release" /\ 0.5, "fx" /\ 2.0, "fx_amount" /\ 0.4, "width" /\ 0.8 ] Modulation.none
     , preset Opal "slow swell" [ "registration" /\ 0.5, "attack" /\ 0.8, "sustain" /\ 1.0, "release" /\ 0.8, "detune" /\ 0.4, "fx" /\ 1.0, "fx_amount" /\ 0.7, "width" /\ 0.9 ] (lfo 0 WaveSin false 0.1 0.0 # jack "fx_amount" (FromLfo 0) 0.3)
     ]
-  -- a parts synth's parts take Obsidian's presets
+  -- Rings as it ships: one starting point per resonator (`model`: 0
+  -- modal, 1 sympathetic strings, 2 string, 3 FM voice, 5 string and
+  -- reverb), one voice so a head's line does not ping-pong between Rings'
+  -- outputs. Written from geode-web's INTERFACE.md, not yet heard.
+  Beryl ->
+    [ preset Beryl "marimba" [ "model" /\ 0.0, "structure" /\ 0.25, "brightness" /\ 0.55, "damping" /\ 0.35, "position" /\ 0.2 ] Modulation.none
+    , preset Beryl "bell" [ "model" /\ 0.0, "structure" /\ 0.6, "brightness" /\ 0.65, "damping" /\ 0.65, "position" /\ 0.3 ] Modulation.none
+    , preset Beryl "string" [ "model" /\ 2.0, "structure" /\ 0.3, "brightness" /\ 0.5, "damping" /\ 0.55, "position" /\ 0.25 ] Modulation.none
+    , preset Beryl "sympathetic" [ "model" /\ 1.0, "structure" /\ 0.5, "brightness" /\ 0.45, "damping" /\ 0.7, "position" /\ 0.4 ] Modulation.none
+    , preset Beryl "fm voice" [ "model" /\ 3.0, "structure" /\ 0.4, "brightness" /\ 0.5, "damping" /\ 0.5, "position" /\ 0.5 ] Modulation.none
+    , preset Beryl "string and reverb" [ "model" /\ 5.0, "structure" /\ 0.4, "brightness" /\ 0.5, "damping" /\ 0.75, "position" /\ 0.3 ]
+        (lfo 0 WaveSin true 0.125 0.25 # jack "position" (FromLfo 0) 0.3)
+    ]
+  -- a parts synth's parts take their engine's presets
   ObsidianParts -> []
+  MixedParts -> []
   where
   env i shape = Modulation.none { envelopes = fromMaybe Modulation.none.envelopes (Array.updateAt i (starter shape) Modulation.none.envelopes) }
   starter shape = maybe Modulation.defaultEnvelope (_.slot) (Array.find (\st -> st.name == shape) Library.starters)
@@ -201,10 +215,16 @@ type Stored = { name :: String, firmware :: String, patch :: Patch, mod :: Modul
 
 -- | The stored presets, or the defaults when none are stored. One that does
 -- | not decode (a firmware this build lacks) is dropped, not the rest.
+-- | The stored library, or the defaults when none is stored. A firmware
+-- | the stored library has no preset of (one added to Geode since it was
+-- | saved: Beryl, 2026-12-14) takes its defaults, so a browser that has saved
+-- | presets is offered the new firmware's as a fresh one is.
 load :: Effect (Array Preset)
 load = loadImpl <#> \stored -> case toMaybe stored of
   Nothing -> defaults
-  Just xs -> Array.mapMaybe decode xs
+  Just xs ->
+    let mine = Array.mapMaybe decode xs
+    in mine <> Array.filter (\d -> not (Array.any (\p -> p.firmware == d.firmware) mine)) defaults
   where
   decode (s :: Stored) = firmwareFromKey s.firmware <#> \firmware ->
     { name: s.name, firmware, patch: s.patch, mod: Modulation.decode s.mod, tween: toMaybe s.tween }

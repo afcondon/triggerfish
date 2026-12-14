@@ -8,7 +8,7 @@ import Data.Array (catMaybes, length, (!!))
 import Data.Array as Array
 import Data.String as String
 import Data.Map as Map
-import Data.Maybe (Maybe(..), isJust, isNothing)
+import Data.Maybe (Maybe(..), isJust, isNothing, maybe)
 import Data.Tuple (Tuple(..))
 import Effect (Effect)
 import Effect.Console (log)
@@ -145,8 +145,8 @@ runCenoteTests = do
     legsOf src = map _.dest (RM.legsFor tbl src)
   assert' "a browser starts with odonus, vetula, balistes and melichthys's strings"
     (named == map Instruments.machineName [ Instruments.Odonus, Instruments.Vetula, Instruments.Balistes, Instruments.Melichthys ])
-  assert' "odonus is a parts synth, vetula an Opal, balistes the kit, melichthys an Opal"
-    (map _.firmware Instruments.defaults == [ ObsidianParts, Opal, ObsidianKit, Opal ])
+  assert' "odonus is mixed parts, vetula an Opal, balistes the kit, melichthys an Opal"
+    (map _.firmware Instruments.defaults == [ MixedParts, Opal, ObsidianKit, Opal ])
   assert' "melichthys holds the ground on Opal's low strings"
     ((Array.last Instruments.defaults >>= _.preset) == Just "low strings")
   assert' "vetula starts on Opal's strings"
@@ -177,6 +177,45 @@ runCenoteTests = do
         && map _.name (Presets.forFirmware Opal Presets.defaults) == [ "init", "strings", "low strings", "choir", "glass organ", "slow swell" ] )
   assert' "a preset chosen for head III lands on part 3 alone"
     ( (onPart3 >>= partPreset 3) == Just "pluck" && (onPart3 >>= partPreset 2) == Nothing )
+
+  log "Cenote: mixed parts, an engine a part"
+  let
+    strings = Presets.lookup Opal "strings" Presets.defaults
+    marimba = Presets.lookup Beryl "marimba" Presets.defaults
+    mixed = newSynth "odonus" MixedParts
+    onOpal = map (\p -> Instruments.useEngineSound "odonus" 2 Opal (Presets.presetSound p) [ mixed ]) strings
+    engineOfPart n xs = Array.head xs <#> \x -> Parts.engineOf x n
+    patchOf xs = maybe Object.empty Parts.modulePatch (Array.head xs)
+    oldParts = newSynth "op" ObsidianParts
+    stayed = map (\p -> Instruments.useEngineSound "op" 2 Opal (Presets.presetSound p) [ oldParts ]) strings
+    voiced = mixed { patch = Object.insert "part3.voices" 2.0 mixed.patch }
+  assert' "a part takes an Opal sound and moves to Opal; the others stay Obsidian"
+    ( (onOpal >>= engineOfPart 2) == Just Opal && (onOpal >>= engineOfPart 1) == Just Obsidian )
+  assert' "the module hears the part's engine and its sound under the engine's names"
+    ( let
+        both = do
+          xs <- onOpal
+          pl <- pluck
+          pure (Instruments.useEngineSound "odonus" 1 Obsidian (Presets.presetSound pl) xs)
+        mp = maybe Object.empty patchOf both
+      in Object.lookup "part2.engine" mp == Just 2.0
+          && Object.lookup "part2.opal_registration" mp == Just 0.5
+          && Object.lookup "part1.engine" mp == Just 0.0
+          && Object.lookup "part1.obsidian_timbre" mp == Just 0.3
+          && isNothing (Object.lookup "part2.obsidian_timbre" mp)
+          && isNothing (Object.lookup "part1.timbre" mp) )
+  assert' "a part's voices are Obsidian's on mixed parts, and keep their name on obsidian-parts"
+    ( Object.lookup "part3.obsidian_voices" (Parts.modulePatch voiced) == Just 2.0
+        && Object.lookup "part3.voices" (Parts.modulePatch (oldParts { patch = Object.insert "part3.voices" 2.0 oldParts.patch })) == Just 2.0 )
+  assert' "a part of obsidian-parts stays Obsidian whatever it is given"
+    ((stayed >>= engineOfPart 2) == Just Obsidian)
+  assert' "a part on Beryl names its sound beryl_"
+    ( let xs = map (\p -> Instruments.useEngineSound "odonus" 4 Beryl (Presets.presetSound p) [ mixed ]) marimba
+      in (xs >>= \ys -> Object.lookup "part4.beryl_damping" (patchOf ys)) == Just 0.35 )
+  assert' "Beryl has a starter per resonator, and init"
+    (map _.name (Presets.forFirmware Beryl Presets.defaults) == [ "init", "marimba", "bell", "string", "sympathetic", "fm voice", "string and reverb" ])
+  assert' "on mixed parts, Odonus's shelf on another engine is everything"
+    (length (Instruments.shelf Instruments.Odonus Opal Presets.defaults).first == 6)
   where
   join = case _ of
     Just (Just x) -> Just x

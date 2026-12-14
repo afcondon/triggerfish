@@ -1,9 +1,10 @@
 -- | **Each machine's own synth**: what Odonus, Vetula and Balistes sound
 -- | like out of the box, with nothing routed by hand (AC, 2026-12-14).
 -- |
--- | - Odonus: one `obsidian-parts` synth, a part per head, so the four heads
--- |   are four mono voices, a string quartet; its four outputs are the
--- |   mixer's odonus 1-4.
+-- | - Odonus (and Melichthys's heads): one `mixed-parts` synth, a part per
+-- |   head, so the four heads are four voices, a string quartet; each head
+-- |   chooses its engine (Obsidian, Beryl or Opal, and Calcite for the
+-- |   curious); its four outputs are the mixer's odonus 1-4.
 -- | - Vetula: Opal, Rings' string machine with a voice and an envelope for
 -- |   every note, for chords and previews (AC, 2026-12-14: "Vetula just gets
 -- |   Opal as its synth and that's that").
@@ -26,6 +27,7 @@ module Triggerfish.Geode.Instruments
   , Shelf
   , shelf
   , useSound
+  , useEngineSound
   , partOf
   ) where
 
@@ -63,7 +65,7 @@ vetulaSound = "strings"
 
 synthFor :: Machine -> Synth
 synthFor m = case m of
-  Odonus -> Synth.newSynth (machineName m) ObsidianParts
+  Odonus -> Synth.newSynth (machineName m) MixedParts
   Balistes -> Synth.newSynth (machineName m) ObsidianKit
   Vetula -> opalOn vetulaSound
   -- the ground's chords, held under the heads
@@ -76,9 +78,16 @@ synthFor m = case m of
 defaults :: Array Synth
 defaults = map synthFor [ Odonus, Vetula, Balistes, Melichthys ]
 
--- | The stored synths, or the machines' own when none are stored.
+-- | The stored synths, or the machines' own when none are stored. Odonus's,
+-- | when it was made on `obsidian-parts`, is moved to `mixed-parts`, whose
+-- | parts on Obsidian sound as `obsidian-parts`' do to the bit (geode-web
+-- | `test/mixed.mjs`), so that its heads can choose their engines.
 load :: Effect (Array Synth)
-load = Synth.loadOr defaults
+load = map (map upgrade) (Synth.loadOr defaults)
+  where
+  upgrade s
+    | s.name == machineName Odonus && s.firmware == ObsidianParts = s { firmware = MixedParts }
+    | otherwise = s
 
 -- | The synths with the machine's own among them: added if no synth has its
 -- | name, left alone if one does (it is the player's now).
@@ -101,7 +110,8 @@ shelf m f lib =
   onShelf = case _ of
     -- every Opal sound is a pad; on Obsidian, the pads
     Vetula -> if f == Opal then const true else isPad
-    Odonus -> not <<< isPad
+    -- on Obsidian, all but the pads; on its other engines, everything
+    Odonus -> if f == Obsidian then not <<< isPad else const true
     Balistes -> const true
     Melichthys -> const true
 
@@ -117,6 +127,11 @@ useSound :: String -> Maybe Int -> Sound -> Array Synth -> Array Synth
 useSound name part snd xs = case part of
   Nothing -> map (\s -> if s.name == name then onSound snd s else s) xs
   Just n -> Parts.withViews (const n) (map \s -> if s.name == name then onSound snd s else s) xs
+
+-- | Put a sound of engine `e`'s on part `n` of a `mixed-parts` synth,
+-- | moving the part to that engine.
+useEngineSound :: String -> Int -> Firmware -> Sound -> Array Synth -> Array Synth
+useEngineSound name n e snd = Parts.withViews (const n) (map \s -> if s.name == name then (onSound snd s) { firmware = e } else s)
 
 onSound :: Sound -> Synth -> Synth
 onSound snd s = s { patch = snd.patch, mod = snd.mod, preset = snd.preset, tween = snd.tween }

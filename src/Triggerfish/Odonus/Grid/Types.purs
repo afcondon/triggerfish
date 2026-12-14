@@ -402,6 +402,7 @@ type State =
   , unisonMask :: Int           -- which groups UNISON copies from head I
   , voicesOpen :: Boolean       -- the VOICES modal is showing
   , soundOpen :: Boolean        -- the SOUND modal is showing
+  , soundCurious :: Boolean     -- Calcite shown among the heads' sounds (a double click on SOUND)
   -- the synths and presets the SOUND modal shows, read when it opens
   , soundLib :: { synths :: Array Synth, presets :: Array GeodePresets.Preset }
   -- the last FORM stamped: its name, the pattern head I read when it was laid
@@ -502,7 +503,8 @@ data Action
   | SetUnisonMask Int       -- ALL or NONE
   | ToggleVoicesModal
   | ToggleSoundModal
-  | HeadPreset Int String   -- a head's sound: a preset of its synth (or part)
+  | HeadPreset Int String   -- a head's sound, "<engine>:<preset>", on its synth (or part)
+  | RevealCalcite           -- the easter egg: Calcite among the heads' sounds
   | PlayHere (Array Int)    -- these heads on their parts of the odonus synth
   | SetVoicesText String    -- a VOICES strategy as its text; "off" clears
   | SetHeadRestart Int Boolean  -- head, its pattern restarting with its ring

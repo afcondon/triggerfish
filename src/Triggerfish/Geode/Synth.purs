@@ -66,12 +66,14 @@ type Synth =
   , parts :: Array Part
   }
 
--- | One part of a parts synth: an Obsidian sound, as an Obsidian synth would
--- | hold it, so Obsidian's presets are a part's presets. Its params are named
--- | as Obsidian's (`timbre`), and the module's are `part3.timbre`. Where it
+-- | One part of a parts synth: a sound on its engine, as a synth of that
+-- | firmware would hold it, so that firmware's presets are the part's. Its
+-- | params are named as the engine's (`timbre`); the module's are
+-- | `part3.timbre` on `obsidian-parts`, whose parts are all Obsidian, and
+-- | `part3.obsidian_timbre` on `mixed-parts`, whose parts each choose. Where it
 -- | sits in the mix (level, pan, output) and how many voices it takes are the
 -- | synth's own patch, not the sound's.
-type Part = { patch :: Patch, mod :: Modulation, preset :: Maybe String, tween :: Maybe TweenTo }
+type Part = { engine :: Firmware, patch :: Patch, mod :: Modulation, preset :: Maybe String, tween :: Maybe TweenTo }
 
 -- | geode-web's `obsidian-parts` has eight.
 partCount :: Int
@@ -80,7 +82,7 @@ partCount = 8
 -- | A part as first made: the firmware's own sound for it (geode-web starts
 -- | parts 1 to 4 on the yellow bank and 5 to 8 on the red), from no preset.
 newPart :: Part
-newPart = { patch: Object.empty, mod: Modulation.none, preset: Nothing, tween: Nothing }
+newPart = { engine: Obsidian, patch: Object.empty, mod: Modulation.none, preset: Nothing, tween: Nothing }
 
 minVoices :: Int
 minVoices = 1
@@ -176,7 +178,9 @@ type Stored =
   , parts :: Array StoredPart
   }
 
-type StoredPart = { patch :: Patch, mod :: Nullable Modulation.Stored, preset :: Nullable String, tween :: Nullable TweenTo }
+-- | `engine` is absent from parts stored before `mixed-parts` (2026-12-14),
+-- | and reads as Obsidian.
+type StoredPart = { engine :: Nullable String, patch :: Patch, mod :: Nullable Modulation.Stored, preset :: Nullable String, tween :: Nullable TweenTo }
 
 -- | The stored synths, or `defaults` when none are stored (the machines'
 -- | own, `Instruments.load`). A stored synth that does not decode (a
@@ -207,7 +211,8 @@ loadOr defaults = map (maybe' defaults (Array.mapMaybe decode) <<< toMaybe) load
           else []
       }
   decodePart (p :: StoredPart) =
-    { patch: p.patch, mod: maybe Modulation.none Modulation.decode (toMaybe p.mod), preset: toMaybe p.preset, tween: toMaybe p.tween }
+    { engine: fromMaybe Obsidian (toMaybe p.engine >>= firmwareFromKey)
+    , patch: p.patch, mod: maybe Modulation.none Modulation.decode (toMaybe p.mod), preset: toMaybe p.preset, tween: toMaybe p.tween }
 
 save :: Array Synth -> Effect Unit
 save = saveImpl <<< map \s ->
@@ -219,7 +224,8 @@ save = saveImpl <<< map \s ->
    , preset: maybe null notNull s.preset
    , tween: maybe null notNull s.tween
    , parts: s.parts <#> \p ->
-       { patch: p.patch
+       { engine: notNull (firmwareKey p.engine)
+       , patch: p.patch
        , mod: if p.mod == Modulation.none then null else notNull (Modulation.encode p.mod)
        , preset: maybe null notNull p.preset
        , tween: maybe null notNull p.tween } } :: Stored)

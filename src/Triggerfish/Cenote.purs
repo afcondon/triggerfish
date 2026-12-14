@@ -35,7 +35,7 @@ import Halogen.Query.Event (eventListener)
 import Halogen.Subscription as HS
 import Reef.Balistes.Pattern as P
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (Firmware(..), firmwareLabel, isKit, isParts)
+import Triggerfish.Geode.Firmware (Firmware(..), firmwareFromKey, firmwareKey, firmwareLabel, isKit, isParts, partEngines)
 import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
@@ -126,6 +126,8 @@ data Action
   | EditWhole SynthEdit
   | ChoosePad String Int
   | ChoosePart String Int
+  -- a part of `mixed-parts` onto another engine, on that engine's "init"
+  | ChooseEngine String String
   | Route RM.Source String Boolean
   | Play String Int
   | SetGate Number
@@ -253,6 +255,12 @@ handleAction = case _ of
   ChoosePart name n -> do
     H.modify_ \st -> st { parts = Object.insert name n st.parts, wiping = Nothing }
     handleAction (Focus name)
+
+  ChooseEngine name key -> do
+    st <- H.get
+    let n = partOf st name
+    for_ (firmwareFromKey key) \e -> for_ (Presets.lookup e "init" st.presets) \p ->
+      keepSynths (Instruments.useEngineSound name n e (Presets.presetSound p) st.synths)
 
   -- a pad chosen is a pad heard, as on a drum machine: on its own key
   ChoosePad kit n -> do
@@ -707,7 +715,8 @@ partStrip :: forall m. State -> Synth -> H.ComponentHTML Action () m
 partStrip st s =
   let
     chosen = partOf st s.name
-    specs = GeodePanels.paramsNamed "obsidian-parts" st.panels
+    specs = GeodePanels.paramsNamed (firmwareKey s.firmware) st.panels
+    engine = Parts.engineOf s chosen
     place p = Array.find (\x -> x.name == Parts.paramName chosen p) specs
     label n = fromMaybe "none" (join (map _.preset (s.parts !! (n - 1))))
     head n = if n <= 4 then " · Odonus " <> fromMaybe "" (Array.index [ "I", "II", "III", "IV" ] (n - 1)) else ""
@@ -722,7 +731,14 @@ partStrip st s =
                     , HP.title ("part " <> show n <> head n <> ": " <> label n) ]
                     [ HH.b_ [ HH.text (show n) ], HH.span [ cls "pname" ] [ HH.text (label n) ] ]) )
       , HH.div [ cls "partplace" ]
-          ( [ "level", "pan", "out" ] >>= \p -> case place p of
+          ( ( if s.firmware /= MixedParts then []
+              else
+                [ HH.label_
+                    [ HH.span [ cls "field" ] [ HH.text "engine" ]
+                    , HH.select [ HE.onValueChange (ChooseEngine s.name), HP.title "what this part plays on: a new engine starts on its own init sound" ]
+                        (partEngines <#> \e -> HH.option [ HP.value (firmwareKey e), HP.selected (e == engine) ] [ HH.text (firmwareLabel e) ])
+                    ] ] )
+            <> ([ "level", "pan", "out" ] >>= \p -> case place p of
               Nothing -> []
               Just spec ->
                 -- a part's output has a default of its own (`Parts.defaultOut`),
@@ -734,7 +750,7 @@ partStrip st s =
                        [ HH.span [ cls "field" ] [ HH.text p ]
                        , Rack.control spec value (\v -> EditWhole (SetParam s.name spec.name v))
                        , HH.span [ cls "val" ] [ HH.text (maybe "default" (Rack.readout spec) value) ]
-                       ] ] )
+                       ] ] ) )
       ]
 
 -- | An Obsidian sound's tween: the preset it tweens to, and once there is

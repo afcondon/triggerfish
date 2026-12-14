@@ -2,28 +2,33 @@
 -- | here, behind the bar's SOUND chip beside VOICES.
 -- |
 -- | Out of the box the four heads play the `odonus` synth, a part each
--- | (`Geode.Instruments`): four mono voices, a string quartet. A head's row
--- | chooses its part's preset, Odonus's own shelf first, and links to Cenote
+-- | (`Geode.Instruments`): four voices, a string quartet. A head's row
+-- | chooses its part's sound, and with it its engine: Obsidian (Odonus's own
+-- | shelf first), Rings as it ships (Beryl), or Opal's strings (AC: "Philip
+-- | Glass style things"). Calcite, Rings in just intonation, is there for the
+-- | curious: a double click on the title shows it. The row links to Cenote
 -- | for the knobs. A head that plays somewhere else (Ableton, the FH-2) says
 -- | where, and PLAY HERE moves it to its part, muting its other routes (the
 -- | matrix turns them back on).
 module Triggerfish.Odonus.View.Sound
   ( HeadSound
   , headSounds
+  , Group
   , soundModal
   ) where
 
 import Prelude
 
-import Data.Array (elem, filter, find, mapMaybe, null, (!!), (..))
+import Data.Array (filter, find, mapMaybe, null, (!!), (..))
+import Data.Array as Array
 import Data.Maybe (Maybe(..), maybe)
 import Data.String.Common (joinWith)
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
-import Triggerfish.Geode.Firmware (Firmware(..), isKit, isParts)
-import Triggerfish.Geode.Instruments (Machine(..), Shelf, partOf, shelf)
+import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey, isKit, isParts)
+import Triggerfish.Geode.Instruments (Machine(..), partOf, shelf)
 import Triggerfish.Geode.Presets (Preset)
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Odonus.Grid.Types (Action(..), Slots)
@@ -31,34 +36,57 @@ import Triggerfish.Odonus.Grid.Widgets (engrave, headColor, roman, style)
 import Triggerfish.Routing.Model as RM
 
 -- | A head as the modal shows it: the synth it plays here (and its part),
--- | the sound on it, the presets to choose from; or, playing elsewhere,
--- | where.
+-- | the engine and sound on it, the sounds to choose from, by engine; or,
+-- | playing elsewhere, where.
 type HeadSound =
   { head :: Int
   , synth :: Maybe String
   , part :: Maybe Int
+  , engine :: Maybe Firmware
   , sound :: Maybe String
-  , shelf :: Shelf
+  , groups :: Array Group
   , elsewhere :: Array String
   }
 
-headSounds :: RM.Table -> Array Synth -> Array Preset -> Array HeadSound
-headSounds tbl synths lib = map one (0 .. 3)
+-- | A group of the chooser: its label, its engine, and its sounds.
+type Group = { label :: String, engine :: Firmware, presets :: Array Preset }
+
+-- | The heads, with Calcite's sounds among the choices when `curious`.
+headSounds :: Boolean -> RM.Table -> Array Synth -> Array Preset -> Array HeadSound
+headSounds curious tbl synths lib = map one (0 .. 3)
   where
   one h =
     let
       legs = RM.liveLegsFor tbl (RM.SOdonusHead h)
       here = find (\s -> Just s.name == geodeOf legs) synths
       part = here >>= \s -> partOf s (Just h)
-      firmware = here <#> \s -> if isParts s.firmware then Obsidian else s.firmware
+      engine = here <#> \s -> case part of
+        Just n | isParts s.firmware -> maybe Obsidian _.engine (s.parts !! (n - 1))
+        _ -> s.firmware
     in
       { head: h
       , synth: here <#> _.name
       , part
+      , engine
       , sound: here >>= soundOn part
-      , shelf: maybe { first: [], rest: [] } (\f -> if isKit f then { first: [], rest: [] } else shelf Odonus f lib) firmware
+      , groups: maybe [] (groupsFor (engine == Just Calcite)) here
       , elsewhere: mapMaybe (\l -> if isGeode l.dest then Nothing else Just (RM.destLabel l.dest)) legs
       }
+  -- `mixed-parts` offers every engine; any other synth, its own firmware
+  groupsFor onCalcite s
+    | isKit s.firmware = []
+    | s.firmware == MixedParts =
+        let obs = shelf Odonus Obsidian lib
+        in [ { label: "Obsidian \x00b7 for Odonus", engine: Obsidian, presets: obs.first }
+           , { label: "Obsidian \x00b7 more", engine: Obsidian, presets: obs.rest }
+           , { label: "Rings", engine: Beryl, presets: all Beryl }
+           , { label: "Opal strings", engine: Opal, presets: all Opal } ]
+           <> (if curious || onCalcite then [ { label: "Calcite \x00b7 just intonation", engine: Calcite, presets: all Calcite } ] else [])
+    | otherwise =
+        let f = if isParts s.firmware then Obsidian else s.firmware
+            sh = shelf Odonus f lib
+        in [ { label: "for Odonus", engine: f, presets: sh.first }, { label: "more", engine: f, presets: sh.rest } ]
+  all f = let sh = shelf Odonus f lib in sh.first <> sh.rest
   geodeOf legs = find isGeode (map _.dest legs) >>= case _ of
     RM.DGeode d -> Just d.synth
     _ -> Nothing
@@ -80,9 +108,9 @@ soundModal heads =
         [ style $ "position:relative;width:480px;max-width:calc(100vw - 32px);padding:16px 18px;border-radius:10px;"
             <> "background:var(--od-paper-dim);border:1px solid #a8a392;box-shadow:0 10px 30px rgba(0,0,0,0.25);font-family:Georgia,serif;color:#3f3c33" ]
         [ HH.div [ style "display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px" ]
-            [ HH.span [ style $ engrave <> ";font-size:12px" ] [ HH.text "SOUND" ] ]
+            [ HH.span [ HE.onDoubleClick \_ -> RevealCalcite, style $ engrave <> ";font-size:12px;user-select:none" ] [ HH.text "SOUND" ] ]
         , HH.div [ style "font-size:11px;opacity:0.75;margin-bottom:12px;line-height:1.35" ]
-            [ HH.text "Each head plays a part of its own: four voices, a string quartet. Choose each one's sound; tweak it in Cenote." ]
+            [ HH.text "Each head plays a part of its own: four voices, a string quartet. Choose each one's sound, on Obsidian, Rings or Opal's strings; tweak it in Cenote." ]
         , HH.div [ style "display:flex;flex-direction:column;gap:8px;margin-bottom:14px" ] (map row heads)
         , HH.div [ style "display:flex;justify-content:space-between;align-items:center" ]
             [ if null away then HH.span_ []
@@ -122,17 +150,16 @@ chooser h =
   HH.select
     [ HE.onValueChange (HeadPreset h.head)
     , style "flex:0 0 190px;font-family:Georgia,serif;font-size:12px;padding:2px 4px;background:var(--od-paper);border:1px solid #a8a392;border-radius:4px" ]
-    ( (if known then [] else [ HH.option [ HP.value "", HP.selected true, HP.disabled true ] [ HH.text (maybe "—" identity h.sound) ] ])
-        <> group "for Odonus" h.shelf.first
-        <> group "more" h.shelf.rest
+    ( (if known then [] else [ HH.option [ HP.value "", HP.selected true, HP.disabled true ] [ HH.text (maybe "\x2014" identity h.sound) ] ])
+        <> (h.groups >>= group)
     )
   where
-  names = map _.name (h.shelf.first <> h.shelf.rest)
-  known = maybe false (_ `elem` names) h.sound
-  group label ps =
-    if null ps then []
-    else [ HH.optgroup [ HP.prop (HH.PropName "label") label ]
-             (map (\p -> HH.option [ HP.value p.name, HP.selected (Just p.name == h.sound) ] [ HH.text p.name ]) ps) ]
+  here g p = Just g.engine == h.engine && Just p.name == h.sound
+  known = Array.any (\g -> Array.any (here g) g.presets) h.groups
+  group g =
+    if null g.presets then []
+    else [ HH.optgroup [ HP.prop (HH.PropName "label") g.label ]
+             (map (\p -> HH.option [ HP.value (firmwareKey g.engine <> ":" <> p.name), HP.selected (here g p) ] [ HH.text p.name ]) g.presets) ]
 
 pill :: forall m. String -> String -> Action -> H.ComponentHTML Action Slots m
 pill txt tip act =
