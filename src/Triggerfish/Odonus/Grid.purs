@@ -65,7 +65,7 @@ import Reef.Calibration (Table)
 import Reef.Render as Render
 import Effect.Console as Console
 import Reef.Protocol (decodeTagged, encodeInput, encodeSim, encodeTagged)
-import Data.String (Pattern(..), contains, stripPrefix, toLower, trim) as Str
+import Data.String (Pattern(..), stripPrefix, trim) as Str
 import Web.Event.Event (EventType(..), preventDefault)
 import Web.Event.EventTarget (addEventListener, eventListener, removeEventListener)
 import Web.HTML (window)
@@ -105,7 +105,6 @@ import Triggerfish.Clips.Store as ClipStore
 import Triggerfish.Amphora as Amphora
 import Triggerfish.Glyph as G
 import Triggerfish.Browser as Browser
-import Triggerfish.Continuo as Continuo
 import Harmonia.Chord (modeIntervals)
 import Vetula.KeyLabel (parseKeyLabel)
 import Triggerfish.Library as Library
@@ -135,7 +134,7 @@ component material =
   H.mkComponent
     { initialState: \_ ->
         { odo: if material == Line then Melichthys.fresh else M.defaultOdonus
-        , material, timekeeper: Nothing, entriesMoved: false, grounds: [], strings: true, groundOpen: false, stringsChannel: Nothing
+        , material, timekeeper: Nothing, entriesMoved: false, grounds: [], strings: true, groundOpen: false
         , sounding: Silent, dragging: Nothing, dragSub: Nothing
         , notes: [], logbook: Logbook.emptyLog, stage: Perform, selEuclid: Nothing, playing: Nothing, rigLoops: false, rigAsked: 0.0, cutting: false, cutSel: Nothing, regionDrag: Nothing, cardShut: Nothing, contextOpen: false, codeOpen: false, zoom: Whole, clipsKept: Nothing, clips: [], twisterField: FNote, twisterOut: Nothing, midiSession: { sub: Nothing, unlisten: pure unit }, twisterHeard: Map.empty, twisterLit: Map.empty, binnacle: Nothing, nowMicros: 0.0
         , outs: [], routing: RM.defaultTable, clockTempo: 120.0, clockLocked: false
@@ -765,16 +764,17 @@ dispatch = case _ of
       when (st.sounding /= Silent && isNothing st.playing) $
         liftEffect $ for_ firedV \fv ->
           geodeNote st.routing (emitAtMs + subMs fv.f) (gateMsFor fv.f) fv.v (join (st.headNote !! fv.f.headIdx)) fv.f
-      when (st.sounding == Local && isNothing st.playing) do
-        -- Melichthys: each chord of the ground, held on Continuo's strings
-        -- from the step it comes into force until the next one does.
+      -- Melichthys: each chord of the ground, held on its strings (an Opal,
+      -- `Instruments.Melichthys`) from the step it comes into force until
+      -- the next one does. The page's own synth, so in either mode.
+      when (st.sounding /= Silent && isNothing st.playing) do
         for_ o1.line \l -> do
           let span = 16 * max 1 l.every
-          when (st.strings && not (null l.ground) && l.tick `mod` span == 0) $
-            for_ (stringsOut st) \w -> liftEffect $
-              for_ (Melichthys.padOf (fromMaybe [] r.odo.chord)) \note ->
-                Midi.scheduleNoteAtMs w.out
-                  { channel: w.channel - 1, note, velocity: 56, atMs: emitAtMs, durMs: toNumber span * stepMs * 0.97 }
+          when (st.strings && not (null l.ground) && l.tick `mod` span == 0) $ liftEffect do
+            now <- Time.perfNow
+            for_ (Melichthys.padOf (fromMaybe [] r.odo.chord)) \note ->
+              Geode.play (Instruments.machineName Instruments.Melichthys)
+                { note, velocity: 56, delayMs: emitAtMs - now, durMs: toNumber span * stepMs * 0.97 }
       let
         -- A glide note stays held (its pitch); a gated note auto-ends.
         nextNote f = if f.glide then Just f.pitch else Nothing
@@ -1131,9 +1131,10 @@ dispatch = case _ of
   ReadGrounds -> do
     kept <- liftEffect (Library.peek "triggerfish/vetula/progressions" (hush <<< readJSON))
     H.modify_ _ { grounds = filter _.kept kept }
-    -- and where Continuo's strings are, for the ground's chords
-    hosted <- liftAff Continuo.layers
-    H.modify_ _ { stringsChannel = map _.channel (find (\l -> Str.contains (Str.Pattern "string") (Str.toLower l.name) && l.channel >= 1) hosted) }
+    -- and the strings the ground's chords are held on
+    synths <- liftEffect Instruments.load
+    let with = Instruments.ensure Instruments.Melichthys synths
+    when (length with /= length synths) $ liftEffect (Synth.save with *> Geode.refresh)
   ToggleStrings -> do
     st <- H.get
     when st.strings (liftEffect (hushStrings st))
@@ -1612,15 +1613,9 @@ freshClock = do
     r <- liftEffect $ Clock.read (Binnacle.clock bin)
     H.modify_ _ { nowMicros = now, clockTempo = r.tempo, clockLocked = r.locked, clockBeat = r.beat }
 
--- | Where the ground's chords go: Continuo's port and its strings' channel,
--- | when both are there.
-stringsOut :: State -> Maybe { out :: Midi.MidiOut, channel :: Int }
-stringsOut st = { out: _, channel: _ } <$> RO.outFor st.outs "continuo" <*> st.stringsChannel
-
 -- | Let go of a chord the strings are holding.
 hushStrings :: State -> Effect Unit
-hushStrings st = for_ (stringsOut st) \w ->
-  Midi.sendCC w.out { channel: w.channel - 1, controller: 123, value: 0 }
+hushStrings _ = Geode.silenceSynth (Instruments.machineName Instruments.Melichthys)
 
 -- | All-notes-off (CC 123) on the four Odonus head channels — cuts any note the
 -- | REPLAY loop left ringing, so StopPlay / leaving REPLAY is instantly silent.

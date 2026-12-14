@@ -116,8 +116,7 @@ loadSession = do
   pure (toMaybe (m :: Nullable SessionState))
 
 -- | Where this viewer chose to hear auditions (the bar's sound chip). Absent
--- | until they choose: then the page decides (the browser, or Continuo once
--- | the rig answers).
+-- | until they choose: then it is Vetula's synth.
 soundKey :: String
 soundKey = "vetula.sound"
 

@@ -310,12 +310,10 @@ type State =
   , entriesMoved :: Boolean
   -- Melichthys: Vetula's kept progressions, as this browser last had them
   , grounds :: Array Ground
-  -- Melichthys: whether the ground's chords are held on Continuo's strings,
-  -- and the channel its Strings instrument listens on (Nothing: none hosted)
+  -- Melichthys: whether the ground's chords are held on its strings
   , strings :: Boolean
   -- Melichthys: the list of progressions to pick a ground from is open
   , groundOpen :: Boolean
-  , stringsChannel :: Maybe Int
   , sounding :: Sounding     -- the ONE transport value (control-surface MISU refactor):
                              -- Silent = stopped, Local = play local Web-MIDI, Rig = rig
                              -- authoritative (muted locally). Replaces running/master/audible.
@@ -499,7 +497,7 @@ data Action
   | SetLineEvery Int        -- Melichthys: bars to a chord of the ground
   | ReadGrounds             -- Melichthys: read Vetula's kept progressions again
   | ToggleGroundList        -- Melichthys: open or close the list of progressions
-  | ToggleStrings           -- Melichthys: the ground's chords on Continuo's strings, or not
+  | ToggleStrings           -- Melichthys: the ground's chords on its strings, or not
   | ToggleUnisonGroup Int   -- a group's bit
   | SetUnisonMask Int       -- ALL or NONE
   | ToggleVoicesModal

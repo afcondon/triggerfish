@@ -1,6 +1,6 @@
 -- | **The router's matrix** (docs/kb/plans/matrix-router.md): the routing
 -- | table drawn AUM-style, as one grid (AC, 2026-12-12; it was three: notes,
--- | drums and Continuo). Rows are grouped by machine, in the flow chart's
+-- | drums and Continuo, which was removed 2026-12-14). Rows are grouped by machine, in the flow chart's
 -- | order; columns by kind of destination; each group folds to one row or
 -- | column that counts what it holds. A cell no source of its row can use is
 -- | drawn, hatched, so the columns line up for every machine.
@@ -42,7 +42,6 @@ import Data.Array as Array
 import Data.Foldable (maximum, minimum)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
-import Data.Number as Number
 import Data.String (Pattern(..), contains)
 import Foreign.Object (Object)
 import Foreign.Object as Object
@@ -51,7 +50,6 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Reef.Balistes.Pattern as P
-import Triggerfish.Continuo as Continuo
 import Triggerfish.Routing.Edit (Edit(..))
 import Triggerfish.Routing.Model as RM
 import Triggerfish.SampleSets (SampleSet)
@@ -62,10 +60,6 @@ type Pick = { source :: RM.Source, col :: String }
 type Env i =
   { table :: RM.Table
   , ports :: Array String
-  -- what Continuo is hosting, as it says; none when it does not answer
-  , continuo :: Array Continuo.Layer
-  -- the output device Continuo is playing to
-  , continuoOutput :: Continuo.Output
   -- Vetula's cards' channels: each card is a row (`RM.cardSource`), routed
   -- like a head; its address, the channel, is set in its line
   , cards :: Array Int
@@ -81,10 +75,6 @@ type Env i =
   , onPick :: Maybe Pick -> i
   , onSheet :: Maybe String -> i
   , onAudition :: RM.Destination -> i
-  -- an instrument in Continuo (1 is the first) and its new level or pan
-  , onMix :: Int -> Continuo.Mix -> i
-  -- every note off in Continuo
-  , onPanic :: i
   -- this browser's Geode synths, a column each, and a sheet each: the
   -- firmwares' params (from /geode/firmwares.js), and what changes a synth
   , synths :: Array Synth
@@ -108,8 +98,7 @@ type Col =
   -- the kind `Routing.Edit.AddLeg` adds for this column, and its port
   , addKind :: Maybe String
   , port :: Maybe String
-  -- the value a new leg here starts with, when the column fixes it: an
-  -- instrument in Continuo is a channel
+  -- the value a new leg here starts with, when the column fixes it
   , start :: Maybe Int
   }
 
@@ -118,18 +107,10 @@ type Col =
 portOf :: Array String -> String -> String
 portOf ports needle = fromMaybe needle (find (contains (Pattern needle)) ports)
 
--- | The column a destination belongs to. A Continuo leg belongs to the
--- | instrument on its channel when every instrument has a channel of its own
--- | (`Continuo.split`), and to the column of legs nothing plays when no
--- | instrument is on that channel. Otherwise Continuo is one column and the
--- | channel is the cell's value, as it always was.
-columnOf :: Array Continuo.Layer -> Array String -> RM.Destination -> String
-columnOf hosted ports = case _ of
+-- | The column a destination belongs to.
+columnOf :: Array String -> RM.Destination -> String
+columnOf ports = case _ of
   RM.DMidi d -> "midi:" <> portOf ports d.port
-  RM.DContinuo d
-    | not (Continuo.split hosted) -> "continuo"
-    | d.channel `Array.elem` Continuo.channels hosted -> "continuo:" <> show d.channel
-    | otherwise -> continuoUnheard
   RM.DFh2Env _ -> "fh2env"
   RM.DFh2Gate _ -> "fh2gate"
   RM.DEs9Cv _ -> "es9cv"
@@ -145,22 +126,10 @@ columnOf hosted ports = case _ of
 newSynthKey :: String
 newSynthKey = "geode-new"
 
--- | The column of Continuo legs on a channel no instrument listens on.
-continuoUnheard :: String
-continuoUnheard = "continuo:unheard"
-
--- | Whether a column is one instrument in Continuo, where a leg is a tick.
-isInstrument :: String -> Boolean
-isInstrument key = Str.take 9 key == "continuo:" && key /= continuoUnheard
-
-isContinuoKey :: String -> Boolean
-isContinuoKey key = Str.take 8 key == "continuo"
-
 -- | The field a cell's value steps, and the value.
 valueOf :: RM.Destination -> Maybe { field :: String, value :: Int }
 valueOf = case _ of
   RM.DMidi d -> Just { field: "channel", value: d.channel }
-  RM.DContinuo d -> Just { field: "channel", value: d.channel }
   RM.DFh2Env d -> Just { field: "slot", value: d.slot }
   RM.DFh2Gate d -> Just { field: "jack", value: d.jack }
   RM.DEs9Cv d -> Just { field: "jack", value: d.jack }
@@ -209,10 +178,7 @@ colFold g = "col:" <> g
 groupOfKey :: String -> String
 groupOfKey key = case Str.takeWhile (_ /= Str.codePointFromChar ':') key of
   "midi" -> "MIDI ports"
-  "continuo" -> "Hosted"
-  "continuo-all" -> "Hosted"
   "geode" -> "Browser"
-  "browser-voice" -> "Browser"
   "geode-new" -> "Browser"
   "rample" -> "Samplers"
   "sample" -> "Samplers"
@@ -237,19 +203,13 @@ columns env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group groupOr
   midi p = { key: "midi:" <> p, group: "MIDI ports", name: if p == "" then "no port chosen" else p, sub: if p `Array.elem` env.ports then "" else "not on this computer"
            , fam: "midi", missing: not (p `Array.elem` env.ports), addKind: Just "midi", port: Just p, start: Nothing }
   one key group name sub fam addKind = { key, group, name, sub, fam, missing: false, addKind, port: Nothing, start: Nothing }
-  -- Continuo: a column for each instrument it hosts, when each has a channel
-  -- of its own; one column, the channel in the cell, when it does not.
-  continuoCols
-    | Continuo.split env.continuo = Continuo.channels env.continuo <#> \ch ->
-        (one ("continuo:" <> show ch) "Hosted" (Continuo.instrumentOn env.continuo ch) "Continuo" "continuo" (Just "continuo")) { start = Just ch }
-    | otherwise = [ one "continuo" "Hosted" "Continuo" "piano" "continuo" (Just "continuo") ]
   rampleCols = map (\p -> { key: "rample:" <> p, group: "Samplers", name: p, sub: (if contains (Pattern "Rample") p then "" else "Rample"), fam: "rample", missing: not (p `Array.elem` env.ports), addKind: Just "rample-1", port: Just p, start: Nothing })
                  (filter (contains (Pattern "Rample")) env.ports)
   -- A port with a column of its own kind (the FH-2's envelopes and gates,
-  -- Continuo, a Rample) is not offered again as a plain MIDI port; a leg that
+  -- a Rample) is not offered again as a plain MIDI port; a leg that
   -- does name it plainly still gets its column, among the extras.
-  plain p = not (Array.any (\k -> contains (Pattern k) (Str.toLower p)) [ "rample", "fh-2", "continuo" ])
-  fixed = map midi (filter plain env.ports) <> continuoCols <> geodeCols <>
+  plain p = not (Array.any (\k -> contains (Pattern k) (Str.toLower p)) [ "rample", "fh-2" ])
+  fixed = map midi (filter plain env.ports) <> geodeCols <>
     [ one "fh2env" "Modular" "FH-2 envelopes" "" "cv" (Just "fh2env")
     , one "es9cv" "Modular" "ES-9 CV" "calibrated" "cv" (Just "es9cv")
     , one "fh2voice" "Modular" "FH-2 voices" "by channel" "cv" (Just "fh2voice")
@@ -260,7 +220,7 @@ columns env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group groupOr
     one ("geode:" <> s.name) "Browser" s.name (firmwareLabel s.firmware <> " · " <> firmwareModule s.firmware) "geode" (Just ("geode-" <> s.name)))
     <> [ one newSynthKey "Browser" "+ synth" "Geode" "geode" Nothing ]
   known = map _.key fixed
-  used = nub (concatMap (\src -> map (columnOf env.continuo env.ports <<< _.dest) (legsOf env src)) (allSources env))
+  used = nub (concatMap (\src -> map (columnOf env.ports <<< _.dest) (legsOf env src)) (allSources env))
   extra = mapMaybe extraCol (filter (\k -> not (k `Array.elem` known)) used)
   extraCol k = case Array.uncons (splitKey k) of
     Just { head: "midi", tail: [ p ] } -> Just (midi p)
@@ -270,22 +230,17 @@ columns env = Array.sortWith (\c -> fromMaybe 9 (Array.elemIndex c.group groupOr
     -- seen and stopped
     Just { head: "geode", tail: [ n ] } -> Just ((one k "Browser" n "no such synth" "geode" Nothing) { missing = true })
     Just { head: "es9gate" } -> Just (one k "Modular" "ES-9 gates" "" "cv" Nothing)
-    -- legs on a channel no instrument listens on: shown, so they can be
-    -- seen and stopped, and not offered
-    Just { head: "continuo" } | k == continuoUnheard -> Just ((one k "Hosted" "Continuo" "no instrument" "continuo" Nothing) { missing = true })
-    Just { head: "continuo" } -> Just (one k "Hosted" "Continuo" "piano" "continuo" Nothing)
     _ -> Just (one k "Other" k "" "midi" Nothing)
   splitKey k = case Str.indexOf (Pattern ":") k of
     Just i -> [ Str.take i k, Str.drop (i + 1) k ]
     Nothing -> [ k ]
 
 groupOrder :: Array String
-groupOrder = [ "MIDI ports", "Hosted", "Browser", "Modular", "Samplers", "Other" ]
+groupOrder = [ "MIDI ports", "Browser", "Modular", "Samplers", "Other" ]
 
 -- | Whether a source can be sent to a column. The rule the two grids made by
 -- | which columns each drew (AC, 2026-12-12: kept as it was, to be widened
--- | on its own), less one wall: a drum lane can reach Continuo, which plays
--- | it on the lane's pad, as the model always could.
+-- | on its own).
 accepts :: RM.Source -> Col -> Boolean
 accepts src c
   | c.key == newSynthKey = false
@@ -309,7 +264,7 @@ legsOf env src = case RM.cardChannelOf src of
 -- | The legs of a source in a column, with their index among the source's legs.
 legsIn :: forall i. Env i -> RM.Source -> String -> Array { i :: Int, leg :: RM.Leg }
 legsIn env src key =
-  filter (\x -> columnOf env.continuo env.ports x.leg.dest == key) (mapWithIndex (\i leg -> { i, leg }) (legsOf env src))
+  filter (\x -> columnOf env.ports x.leg.dest == key) (mapWithIndex (\i leg -> { i, leg }) (legsOf env src))
 
 -- | Whether a source sounds through a column: a leg there.
 reaches :: forall i. Env i -> RM.Source -> String -> Boolean
@@ -336,7 +291,6 @@ addEdits src col n = case col.addKind of
       <> maybe [] (\p -> [ SetPort src n p ]) col.port
       <> case kind of
            "midi" -> [ SetField src n "channel" (show start) ]
-           "continuo" -> [ SetField src n "channel" (show (fromMaybe start col.start)) ]
            "fh2env" -> [ SetField src n "slot" (show own) ]
            _ -> []
   where
@@ -389,8 +343,7 @@ view env =
                        Nothing -> snoc acc [ src ]) [] m.sources
     | otherwise = map pure m.sources
   sig src = map (\c -> map (\x -> { dest: x.leg.dest, on: x.leg.on, offsetMs: x.leg.offsetMs }) (legsIn env src c.key)) cols
-  -- the chart opens the grid on "continuo": light every instrument's column
-  focused c = env.focus == Just c.key || (env.focus == Just "continuo" && isContinuoKey c.key)
+  focused c = env.focus == Just c.key
   fold key b = env.onFolds [ { key, folded: b } ]
   table =
     HH.table [ cls "m" ]
@@ -469,7 +422,7 @@ view env =
   inert title = HH.td [ cls "inert", HP.title title ] []
   colHead c =
     HH.th ([ cls ("col" <> (if c.missing then " missing" else "") <> (if focused c || sheetIs c.key then " focus" else "") <> (if hasSheet c.key then " has-sheet" else ""))
-           , HP.title (if c.key == continuoUnheard then "sent to Continuo on a channel no instrument listens on: silent" else if isContinuoKey c.key then c.name <> ": open Continuo's mixer" else if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
+           , HP.title (if c.missing then c.name <> " is not on this computer" else if hasSheet c.key then c.name <> ": open its settings" else c.name) ]
            <> (if hasSheet c.key then [ HE.onClick \_ -> env.onSheet (if sheetIs c.key then Nothing else Just c.key) ] else []))
       [ HH.span [ cls "lab" ]
           [ HH.b_ [ HH.text c.name ]
@@ -512,8 +465,6 @@ view env =
              Just v | isDrum src && isMidi x.leg.dest ->
                HH.span [ cls ("v " <> c.fam <> off), HP.title (noteTitle src x.leg <> (if shared == Just v.value then "" else " · ch " <> show v.value)) ]
                  [ HH.text (foldedNotes x) ]
-             -- an instrument in Continuo: the column says which, so a leg is a tick
-             Just _ | isInstrument c.key -> HH.span [ cls ("dot " <> c.fam <> off) ] []
              Just v | not (isMidi x.leg.dest && shared == Just v.value) -> HH.span [ cls ("v " <> c.fam <> off) ] [ HH.text (show v.value) ]
              _ -> HH.span [ cls ("dot " <> c.fam <> off) ] []
       -- a folded row's lanes play their own pads: say the run they cover
@@ -550,16 +501,7 @@ view env =
   removals group key = group # concatMap \s ->
     map (\x -> RemoveLeg s x.i) (Array.reverse (Array.sortWith _.i (legsIn env s key)))
   details = case env.sheet of
-    -- any of Continuo's columns opens its mixer: every instrument, side by side
     Just key
-      | isContinuoKey key ->
-          HH.div [ cls "matrix-sheet" ]
-            [ HH.div [ cls "who" ]
-                [ HH.text "Continuo"
-                , HH.button [ cls "sheet-close", HE.onClick \_ -> env.onSheet Nothing ] [ HH.text "done" ]
-                ]
-            , mixer
-            ]
       | key == newSynthKey -> Rack.newSheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing), jacks: false, part: Nothing } env.synths
       | Just s <- synthOf key ->
           Rack.sheet { onEdit: env.onSynth, onClose: Just (env.onSheet Nothing), jacks: false, part: Nothing }
@@ -573,7 +515,7 @@ view env =
       in HH.div [ cls "matrix-details" ]
            ([ HH.div [ cls "who" ] [ HH.text (whose pk.source <> " → " <> maybe pk.col _.name (find (\c -> c.key == pk.col) cols)) ] ]
              <> map (legDetail pk.source) here
-             <> (if isInstrument pk.col then [] else [ HH.button [ cls "add", HE.onClick \_ -> maybe (env.onPick Nothing) (\c -> env.onEdits (addEdits pk.source c (length (legsOf env pk.source)))) (find (\c -> c.key == pk.col) cols) ] [ HH.text "+ another" ] ]))
+             <> ([ HH.button [ cls "add", HE.onClick \_ -> maybe (env.onPick Nothing) (\c -> env.onEdits (addEdits pk.source c (length (legsOf env pk.source)))) (find (\c -> c.key == pk.col) cols) ] [ HH.text "+ another" ] ]))
   legDetail src x =
     HH.div [ cls ("leg" <> if x.leg.on then "" else " off") ]
       ( ( if isDrum src && isMidi x.leg.dest then
@@ -584,9 +526,6 @@ view env =
             ]
           else [] ) <>
         case valueOf x.leg.dest of
-          -- the channel of an instrument is not the player's to step: it is
-          -- the column
-          Just _ | isInstrument (columnOf env.continuo env.ports x.leg.dest) -> []
           Just v ->
             [ HH.span [ cls "field" ] [ HH.text v.field ]
             , HH.button [ HE.onClick \_ -> env.onEdits [ SetField src x.i v.field (show (v.value - 1)) ] ] [ HH.text "−" ]
@@ -623,44 +562,6 @@ view env =
           else if isMidiKey key then notesSheet sheetRows
           else rampleSheet sheetRows
         ]
-  -- An instrument's place in Continuo's mix: its level and its pan. Several
-  -- instruments layered on one channel each have their own.
-  mixer =
-    let
-      here = mapWithIndex (\i layer -> { n: i + 1, layer }) env.continuo
-      slider lo hi step value title change =
-        HH.input [ HP.type_ HP.InputRange, HP.min lo, HP.max hi, HP.step (HP.Step step), HP.value (show value), HP.title title
-                 , HE.onValueInput \t -> maybe (env.onPick env.pick) change (Number.fromString t) ]
-      mixRow x =
-        HH.tr_
-          [ HH.th_ [ HH.text x.layer.name ]
-          , HH.td_ [ slider (-40.0) 6.0 0.5 x.layer.levelDb "level, in dB: 0 is the instrument's own" (env.onMix x.n <<< Continuo.Level) ]
-          , HH.td_ [ HH.text (levelText x.layer.levelDb) ]
-          , HH.td_ [ slider (-1.0) 1.0 0.05 x.layer.pan "pan: left to right" (env.onMix x.n <<< Continuo.Pan) ]
-          , HH.td_ [ HH.text (panText x.layer.pan) ]
-          , HH.td_ [ HH.button [ HE.onClick \_ -> env.onMix x.n (Continuo.Level 0.0) ] [ HH.text "0 dB" ]
-                   , HH.button [ HE.onClick \_ -> env.onMix x.n (Continuo.Pan 0.0) ] [ HH.text "centre" ] ]
-          ]
-    in
-      if null here then HH.p [ cls "matrix-hint" ] [ HH.text "Continuo is not answering: start it from the chart, and its instruments appear here." ]
-      else HH.div_
-        [ HH.p [ cls "matrix-hint" ] [ HH.text "Click an empty cell to play a voice on an instrument, its × to stop. Below, where each instrument sits in Continuo's mix. Continuo remembers both across restarts." ]
-        , HH.p [ cls "matrix-hint" ] [ HH.text (case env.continuoOutput of
-            Continuo.Device name -> "Continuo is playing to " <> name <> "."
-            Continuo.DefaultOutput -> "Continuo is playing to the output that was the Mac's default when it started; it does not follow a change."
-            Continuo.Unanswered -> "") ]
-        , HH.div [ cls "presets" ]
-            [ HH.button [ HE.onClick \_ -> env.onPanic, HP.title "every note off in every instrument: for a note that will not stop" ] [ HH.text "all notes off" ] ]
-        , HH.table [ cls "sheet" ]
-            [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) [ "instrument", "level", "", "pan", "", "" ]) ]
-            , HH.tbody_ (map mixRow here)
-            ]
-        ]
-  levelText db = (if db > 0.0 then "+" else "") <> show (Number.round (db * 10.0) / 10.0) <> " dB"
-  panText p
-    | p < -0.02 = "L " <> show (Int.round (negate p * 100.0))
-    | p > 0.02 = "R " <> show (Int.round (p * 100.0))
-    | otherwise = "centre"
   -- The note each lane sends this port: a Drum Rack's pads (lane n, pad n),
   -- GM, or set lane by lane.
   notesSheet legs =
@@ -735,7 +636,7 @@ view env =
   kitPadOf key = case Str.split (Pattern "@") key of
     [ _, p ] -> fromMaybe 1 (Int.fromString p)
     _ -> 1
-  hasSheet key = key == newSynthKey || maybe false (const true) (synthOf key) || key == "sample" || Str.take 7 key == "rample:" || (isMidiKey key && laneLegs key) || isContinuoKey key
+  hasSheet key = key == newSynthKey || maybe false (const true) (synthOf key) || key == "sample" || Str.take 7 key == "rample:" || (isMidiKey key && laneLegs key)
   isMidi = case _ of
     RM.DMidi _ -> true
     _ -> false

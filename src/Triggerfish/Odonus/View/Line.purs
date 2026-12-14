@@ -47,8 +47,7 @@ linePanel s =
     -- ground's chords under it (AC, 2026-11-16)
     [ gridPiece s
     -- not on the web: the ground is picked from Vetula's kept progressions
-    -- in this browser and held on Continuo's strings, and a visitor to this
-    -- page's own site has neither
+    -- in this browser, and a visitor to this page's own site has none
     , if Web.onTheWeb then HH.text "" else maybe (HH.text "") (groundRow s) s.odo.line
     -- two columns (AC, 2026-11-16): where the line sits and how fast, and
     -- drawing a new one; then its feel and what changes the heads by itself
@@ -191,9 +190,9 @@ groundRow s l =
           , HH.div [ HP.title "how much of the line goes to the chord: the weightiest notes first, every note at 100" ]
               [ miniKnob LinePull l.pull "#4a463b" "PULL" (show l.pull) ]
           , HH.div
-              [ HP.title (if s.stringsChannel == Nothing then "Continuo is hosting no strings for the chords to be held on" else "hold each chord of the ground on Continuo's strings, under the heads")
+              [ HP.title "hold each chord of the ground on strings, under the heads"
               , style "width:74px" ]
-              [ tabBtn "STRINGS" (s.strings && s.stringsChannel /= Nothing) ToggleStrings ]
+              [ tabBtn "STRINGS" s.strings ToggleStrings ]
           ]
       -- the list to pick from, opened in place
       , if s.groundOpen then

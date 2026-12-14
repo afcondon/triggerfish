@@ -106,7 +106,6 @@ nodeOf = case _ of
   "es9-daemon" -> Just "d-es9"
   "superdirt" -> Just "d-dirt"
   "fh2-daemon" -> Just "fh2"
-  "continuo" -> Just "continuo"
   "friends-of-itajara" -> Just "foi"
   _ -> Nothing
 
@@ -186,6 +185,6 @@ restartTip = case _ of
 
 -- | Whether a stream through this service's node stops when it is down. The
 -- | FH-2's daemon only configures it (notes reach the FH-2 over MIDI without
--- | it), and Continuo's absence already shows as a missing port.
+-- | it).
 breaksStreams :: String -> Boolean
-breaksStreams id = id /= "fh2-daemon" && id /= "continuo"
+breaksStreams id = id /= "fh2-daemon"

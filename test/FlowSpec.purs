@@ -19,7 +19,7 @@ import Triggerfish.Routing.Model (Destination(..), Source(..), Table, rigTableFo
 import Triggerfish.Transport (Mode(..))
 
 ports :: Array String
-ports = [ "IAC Driver Tidal", "FH-2", "continuo" ]
+ports = [ "IAC Driver Tidal", "FH-2" ]
 
 base :: Inputs
 base =
@@ -217,7 +217,7 @@ runFlowTests = do
   -- The X-ray (2026-10-04): every daemon has its node, whatever plays.
   let bare = skeleton (flow base { machines = [] })
   check "the X-ray's skeleton gives every daemon a node with nothing playing"
-    (all (\id -> isJust (find (\nd -> nd.id == id) bare.nodes)) [ "browser", "engine", "foi", "sets", "diaphus", "d-es9", "d-dirt", "continuo", "fh2", "es9" ])
+    (all (\id -> isJust (find (\nd -> nd.id == id) bare.nodes)) [ "browser", "engine", "foi", "sets", "diaphus", "d-es9", "d-dirt", "fh2", "es9" ])
   let rigX = skeleton rigSamples
   check "a bone is added only where no line already runs"
     ( length (filter (\l -> l.from == "engine" && l.to == "d-dirt") rigX.links) == 1
@@ -229,10 +229,10 @@ runFlowTests = do
   -- a service added there needs a place here, or the X-ray lists it apart
   check "every Atlantis daemon has a place on the X-ray, or watches it"
     (all (\id -> not (null (Bosun.placesOf id)) || id `elem` Bosun.watchers)
-      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "limulus", "fh2-daemon", "fh2-drumkit", "continuo" ])
+      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "limulus", "fh2-daemon", "fh2-drumkit" ])
   check "every place a daemon stands is a node the skeleton draws, or a machine"
     (all (\id -> all (\pl -> isJust (find (\nd -> nd.id == pl) bare.nodes) || pl `elem` [ "m:quadrat", "m:conspicillum", "m:limulus", "ghci" ]) (Bosun.placesOf id))
-      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "fh2-daemon", "fh2-drumkit", "continuo" ])
+      [ "es9-daemon", "diaphus", "architeuthis", "triggerfish-frontend", "superdirt", "amphora", "friends-of-itajara", "fh2-daemon", "fh2-drumkit" ])
 
   -- the storage lens: a row whose node is never drawn would never be seen
   check "everything kept is kept by a node the skeleton draws, or a machine"

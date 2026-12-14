@@ -43,7 +43,9 @@ import Triggerfish.Geode.Presets as Presets
 import Triggerfish.Geode.Synth (Synth)
 import Triggerfish.Geode.Synth as Synth
 
-data Machine = Odonus | Vetula | Balistes
+-- | Melichthys is Odonus's other flavour: its heads are Odonus's synth, and
+-- | this is the strings it holds the ground's chords on.
+data Machine = Odonus | Vetula | Balistes | Melichthys
 
 derive instance Eq Machine
 
@@ -53,6 +55,7 @@ machineName = case _ of
   Odonus -> "odonus"
   Vetula -> "vetula"
   Balistes -> "balistes"
+  Melichthys -> "melichthys"
 
 -- | The sound Vetula starts on.
 vetulaSound :: String
@@ -62,12 +65,16 @@ synthFor :: Machine -> Synth
 synthFor m = case m of
   Odonus -> Synth.newSynth (machineName m) ObsidianParts
   Balistes -> Synth.newSynth (machineName m) ObsidianKit
-  Vetula ->
+  Vetula -> opalOn vetulaSound
+  -- the ground's chords, held under the heads
+  Melichthys -> opalOn "low strings"
+  where
+  opalOn name =
     let s = Synth.newSynth (machineName m) Opal
-    in maybe s (\p -> onSound (Presets.presetSound p) s) (Presets.lookup Opal vetulaSound Presets.defaults)
+    in maybe s (\p -> onSound (Presets.presetSound p) s) (Presets.lookup Opal name Presets.defaults)
 
 defaults :: Array Synth
-defaults = map synthFor [ Odonus, Vetula, Balistes ]
+defaults = map synthFor [ Odonus, Vetula, Balistes, Melichthys ]
 
 -- | The stored synths, or the machines' own when none are stored.
 load :: Effect (Array Synth)
@@ -96,6 +103,7 @@ shelf m f lib =
     Vetula -> if f == Opal then const true else isPad
     Odonus -> not <<< isPad
     Balistes -> const true
+    Melichthys -> const true
 
 -- | The part a source plays on a synth: Odonus head h plays part h + 1 on a
 -- | parts synth; anything else plays the whole synth.

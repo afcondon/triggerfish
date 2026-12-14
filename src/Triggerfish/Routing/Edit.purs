@@ -72,7 +72,7 @@ setPort port = case _ of
   RM.DMidi d -> RM.DMidi d { port = port }
   RM.DRample d -> RM.DRample d { port = port }
   RM.DRamplePoly d -> RM.DRamplePoly d { port = port }
-  -- No port of their own: the FH-2 and continuo are fixed rig fixtures reached
+  -- No port of their own: the FH-2 is a fixed rig fixture reached
   -- by name, and the ES-9 kinds are not MIDI at all.
   d@(RM.DFh2Env _) -> d
   d@(RM.DFh2Gate _) -> d
@@ -80,7 +80,6 @@ setPort port = case _ of
   d@(RM.DEs9Gate _) -> d
   d@(RM.DEs9Cv _) -> d
   d@(RM.DPoly _) -> d
-  d@(RM.DContinuo _) -> d
   d@(RM.DSample _) -> d
   d@(RM.DGeode _) -> d
 
@@ -100,7 +99,6 @@ newDest ctx src = case _ of
   "poly-saich-sorted" -> Just (RM.DPoly { inst: RM.Saich, sortByPitch: true })
   -- No sorted variant: Rings has one pitch bus, so there is no seating to sort.
   "poly-rings" -> Just (RM.DPoly { inst: RM.Rings, sortByPitch: false })
-  "continuo" -> Just (RM.DContinuo { channel: 1 })
   -- A drum set first, if there is one, since this is most often a drum lane.
   "sample" -> Just (RM.DSample
     { set: maybe "" _.name (find (\x -> String.contains (String.Pattern "drum") x.name) ctx.sampleSets <|> head ctx.sampleSets)

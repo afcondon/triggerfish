@@ -13,13 +13,13 @@ runLinkHealthTests :: Effect Unit
 runLinkHealthTests = do
   log "The Link session's health, from the rig's link frame"
   assertEqual' "peers and every receiver's count"
-    { actual: LinkHealth.read "link 2 architeuthis=0 es9-daemon=- continuo=3"
+    { actual: LinkHealth.read "link 2 architeuthis=0 es9-daemon=- diaphus=3"
     , expected: Just
         { peers: 2
         , refused:
             [ { receiver: "architeuthis", count: Just 0 }
             , { receiver: "es9-daemon", count: Nothing }
-            , { receiver: "continuo", count: Just 3 }
+            , { receiver: "diaphus", count: Just 3 }
             ]
         }
     }

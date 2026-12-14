@@ -75,7 +75,6 @@ import Triggerfish.Flow.View as FlowView
 import Triggerfish.RigChecks as RigChecks
 import Triggerfish.Route as Route
 import Triggerfish.Router as Router
-import Triggerfish.Continuo as Continuo
 import Triggerfish.Routing.Matrix as Matrix
 import Triggerfish.Routing.Folds as RoutingFolds
 import Reef.Route as HarmonyRoute
@@ -167,8 +166,6 @@ type State =
   , table :: RM.Table
   , ports :: Array String
   , sampleSets :: Array SampleSet
-  , continuo :: Array Continuo.Layer
-  , continuoOutput :: Continuo.Output
   , hot :: Maybe String      -- the machine hovered on the chart
   , router :: Router.Router  -- the harmony routes, as the rig's stage holds them
   -- the notes or drums matrix, when open, its picked cell and lit column
@@ -268,8 +265,6 @@ data Action
   | TempoStored
   | KeyDown KeyboardEvent
   | Audition RM.Destination
-  | Mix Int Continuo.Mix
-  | ContinuoPanic
   | Edits (Array RE.Edit)
   | ChartLink String String
   | ShowRelays Boolean
@@ -300,7 +295,7 @@ component = H.mkComponent
   { initialState: \_ ->
       { mode: Solo, now: 0.0, heard: Map.empty, rig: Nothing, rigUp: false
       , tempo: 120.0, freeTempo: 120.0, freeT0: 0.0, clock: Nothing, link: Nothing, pageRefused: 0, locked: false, bus: Nothing
-      , table: RM.defaultTable, ports: [], sampleSets: [], continuo: [], continuoOutput: Continuo.Unanswered, hot: Nothing, router: Router.initial
+      , table: RM.defaultTable, ports: [], sampleSets: [], hot: Nothing, router: Router.initial
       , matrix: false, routingFolds: Object.empty, pick: Nothing, focus: Nothing, sheet: Nothing, foldDrums: true, synths: [], geodePanels: Object.empty, mixerOpen: false, fxOpen: false, sendLevels: Map.empty, mix: { masterDb: 0.0, limiter: true, strips: Object.empty, reverb: Mix.defaultReturn Mix.Reverb, delay: Mix.defaultReturn Mix.Delay, delayToReverb: Mix.minDb }, meters: [], vetulaSent: Nothing
       , relays: false, allVoices: false, rigLoops: Map.empty, stageCards: Nothing, bosun: Nothing
       , lens: FlowView.Flowing, asked: [], confirmingDown: false, hidden: [], keyHot: Nothing, armed: Nothing, peeked: Nothing, rigPlaying: Map.empty, doctor: Nothing, midi: Nothing, portsRead: false, limulusEngine: "architeuthis", seleneBanks: [] }
@@ -475,9 +470,6 @@ handleAction = case _ of
     st <- H.get
     for_ st.rig \bin -> liftEffect $ Transport.send (Binnacle.socket bin) "hush"
     post Bus.Hush
-    -- Continuo hears neither: a note stuck in one of its instruments outlived
-    -- Hush until Continuo was restarted (2026-12-11)
-    liftEffect Continuo.panic
 
   RoutingStored -> do
     mtbl <- liftEffect RStore.load
@@ -519,10 +511,6 @@ handleAction = case _ of
 
   -- Every three seconds: which of the group's daemons are up.
   BosunPoll -> void $ H.fork do
-    hosted <- liftAff Continuo.layers
-    H.modify_ \s -> if s.continuo == hosted then s else s { continuo = hosted }
-    out <- liftAff Continuo.output
-    H.modify_ \s -> if s.continuoOutput == out then s else s { continuoOutput = out }
     h <- liftAff Bosun.state
     now <- liftEffect dateNow
     st <- H.get
@@ -764,12 +752,6 @@ handleAction = case _ of
 
   -- A sample voice's ▶: played once, now, through the rig.
   Audition dest -> for_ (RO.auditionLine dest) sendRig
-  -- An instrument's level or pan in Continuo: say it, and show what Continuo
-  -- then holds. No answer leaves what is shown alone.
-  ContinuoPanic -> liftEffect Continuo.panic
-  Mix layer change -> do
-    hosted <- liftAff (Continuo.mix layer change)
-    unless (null hosted) (H.modify_ _ { continuo = hosted })
 
   -- Several edits as one change: an added leg, then its port and value. Saved,
   -- and every page with a machine that reads the table picks it up through its
@@ -792,7 +774,6 @@ handleAction = case _ of
       focus
         | Just p <- stripPrefix (Pattern "port:") to = Just ("midi:" <> p)
         | to == "fh2" = Just (if drums then "fh2gate" else "fh2env")
-        | to == "continuo" = Just "continuo"
         | to == "d-dirt" = Just "sample"
         | otherwise = Nothing
     handleAction (OpenMatrix focus)
@@ -853,9 +834,9 @@ render st =
     ]
   where
   routing = Matrix.view
-          { table: st.table, ports: st.ports, continuo: st.continuo, continuoOutput: st.continuoOutput, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
+          { table: st.table, ports: st.ports, cards: VetulaSync.cardChannels st.router, sampleSets: st.sampleSets
           , pick: st.pick, focus: st.focus, sheet: st.sheet, fold: st.foldDrums, folds: st.routingFolds, onFolds: FoldRouting
-          , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition, onMix: Mix, onPanic: ContinuoPanic
+          , onEdits: Edits, onPick: PickCell, onSheet: OpenSheet, onAudition: Audition
           , onFold: FoldDrums, onClose: CloseMatrix
           , synths: st.synths, geodePanels: st.geodePanels, onSynth: EditSynth }
 
@@ -1171,7 +1152,6 @@ nodeName = case _ of
   "diaphus" -> Just "diaphus"
   "d-es9" -> Just "es9-daemon"
   "d-dirt" -> Just "superdirt"
-  "continuo" -> Just "continuo"
   _ -> Nothing
 
 stateText :: State -> Bosun.Service -> String

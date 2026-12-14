@@ -98,7 +98,6 @@ destStr = case _ of
   -- buses in here would let a saved route go on claiming jacks the module no
   -- longer uses. `Routing.Model.polyJacks` is the one place that knows.
   DPoly d -> "poly:" <> instKey d.inst <> "|" <> (if d.sortByPitch then "1" else "0")
-  DContinuo d -> "continuo:" <> show d.channel
   -- Port LAST, because a port name may itself contain "|" (the reason `midi`
   -- has to rejoin); with every fixed field ahead of it the tail is the port
   -- whatever it contains.
@@ -160,7 +159,8 @@ destOf s = case Str.indexOf (Pattern ":") s of
       -- than dropping the leg, so an older saved routing still plays.
       "poly", [ n ] -> (\inst -> DPoly { inst, sortByPitch: false }) <$> instOf n
       "poly", [ n, f ] -> (\inst -> DPoly { inst, sortByPitch: f == "1" }) <$> instOf n
-      "continuo", [ c ] -> (\channel -> DContinuo { channel }) <$> inRange 1 16 c
+      -- "continuo:<ch>", a leg to Continuo (removed 2026-12-14), falls
+      -- through to Nothing and is dropped
       "geode", [ synth ] | synth /= "" -> Just (DGeode { synth })
       "rample", _ -> case take 6 parts of
         [ c, v, t, sl, p0, st ] ->

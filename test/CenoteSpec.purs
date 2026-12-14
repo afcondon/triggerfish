@@ -143,10 +143,12 @@ runCenoteTests = do
     vetula = Array.find (\x -> x.name == "vetula") Instruments.defaults
     tbl = RM.defaultTableFor [ "IAC Driver Tidal" ]
     legsOf src = map _.dest (RM.legsFor tbl src)
-  assert' "a browser starts with odonus, vetula and balistes"
-    (named == map Instruments.machineName [ Instruments.Odonus, Instruments.Vetula, Instruments.Balistes ])
-  assert' "odonus is a parts synth, vetula an Opal, balistes the kit"
-    (map _.firmware Instruments.defaults == [ ObsidianParts, Opal, ObsidianKit ])
+  assert' "a browser starts with odonus, vetula, balistes and melichthys's strings"
+    (named == map Instruments.machineName [ Instruments.Odonus, Instruments.Vetula, Instruments.Balistes, Instruments.Melichthys ])
+  assert' "odonus is a parts synth, vetula an Opal, balistes the kit, melichthys an Opal"
+    (map _.firmware Instruments.defaults == [ ObsidianParts, Opal, ObsidianKit, Opal ])
+  assert' "melichthys holds the ground on Opal's low strings"
+    ((Array.last Instruments.defaults >>= _.preset) == Just "low strings")
   assert' "vetula starts on Opal's strings"
     ((vetula >>= _.preset) == Just "strings")
   assert' "on Opal, Vetula's shelf is every sound"

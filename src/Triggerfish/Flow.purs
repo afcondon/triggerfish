@@ -279,7 +279,6 @@ wireOf = case _ of
   DEs9Gate d -> "es9gate:" <> show d.block <> ":" <> show d.jack
   DEs9Cv d -> "es9cv:" <> show d.jack
   DFh2Voice d -> "fh2voice:ch" <> show d.channel
-  DContinuo d -> "continuo:" <> show d.channel
   DRample d -> "rample:" <> d.port <> ":" <> show d.channel <> ":" <> show d.voice
   DRamplePoly d -> "rample:" <> d.port <> ":" <> show d.channel
   DPoly d -> "poly:" <> instrumentLabel d.inst
@@ -295,7 +294,6 @@ detailOf = case _ of
   DEs9Gate d -> "gate " <> show (d.block + 1) <> "." <> show d.jack
   DEs9Cv d -> "jack " <> show d.jack
   DFh2Voice d -> "ch " <> show d.channel
-  DContinuo d -> "ch " <> show d.channel
   DRample d -> "ch " <> show d.channel <> " voice " <> show d.voice
   DRamplePoly d -> "ch " <> show d.channel
   DPoly d -> instrumentLabel d.inst
@@ -340,7 +338,6 @@ midiEnds = case _ of
   DFh2Env _ -> Just { iface: "fh2", inst: "modular", last: Cv }
   DFh2Gate _ -> Just { iface: "fh2", inst: "modular", last: Cv }
   DFh2Voice _ -> Just { iface: "fh2", inst: "modular", last: Cv }
-  DContinuo _ -> Just { iface: "continuo", inst: "piano", last: Midi }
   DRample d -> Just { iface: "port:" <> d.port, inst: "rample", last: Midi }
   DRamplePoly d -> Just { iface: "port:" <> d.port, inst: "rample", last: Midi }
   _ -> Nothing
@@ -631,7 +628,6 @@ skeleton f = { nodes: f.nodes <> added, links: f.links <> bones, synths: f.synth
     , { from: "engine", to: "d-dirt", signal: Osc }
     , { from: "foi", to: "d-es9", signal: Osc }
     , { from: "sets", to: "d-dirt", signal: Samples }
-    , { from: "diaphus", to: "continuo", signal: Midi }
     , { from: "diaphus", to: "fh2", signal: Midi }
     , { from: "d-es9", to: "es9", signal: Cv }
     ]
@@ -707,11 +703,9 @@ fixed =
   , n "sets" Engine "Sample sets" "Quadrat · Amphora"
   , n "diaphus" RigOut "Diaphus" "MIDI, on the beat"
   , n "d-es9" RigOut "es9-daemon" "CV over audio"
-  , n "continuo" Interface "continuo" "a MIDI port, hosted"
   , n "fh2" Interface "FH-2" "MIDI to CV and gates"
   , n "es9" Interface "ES-9" "audio to CV"
   , n "ableton" Instrument "Ableton" "instruments and effects"
-  , n "piano" Instrument "Piano" "in Continuo"
   , n "rample" Instrument "Rample" "four sample voices"
   -- an instrument, not a way out of the rig: it makes the sound itself
   , n "d-dirt" Instrument "SuperDirt" "plays samples"

@@ -174,9 +174,6 @@ data Destination
   -- | holds the gate and slides the pitch into the next note: the acid slide
   -- | (`Reef.Articulation`, played by the rig).
   | DEs9Cv { jack :: Int, gate :: Int }
-  -- | The `continuo` MIDI port, kept separate from `DMidi` because it is a fixed
-  -- | rig fixture rather than a port you pick.
-  | DContinuo { channel :: Int }
   -- | A Squarp Rample voice playing a SLICED card, where a pitch is not a note.
   -- |
   -- | Every other MIDI destination here sends the pitch it is handed. This one
@@ -311,7 +308,6 @@ destLabel = case _ of
          <> " (" <> show (length js.voiceBuses)
          <> " voices, ES-9 buses " <> joinWith "/" (map show js.voiceBuses)
          <> ", " <> js.ctrlLabel <> " " <> show js.ctrlBus <> ")"
-  DContinuo d -> "continuo ch " <> show d.channel
   DRample d ->
     d.port <> " ch " <> show d.channel <> " · Rample voice " <> show d.voice
       <> " (note " <> show d.trigger <> ", slice of " <> show d.slots
@@ -366,14 +362,13 @@ drumPad i = 36 + i
 padsLabel :: String
 padsLabel = "Drum Rack pads (lane n → pad n, 36–51)"
 
--- | A new leg to `d` for this source: a drum lane's MIDI or continuo leg
+-- | A new leg to `d` for this source: a drum lane's MIDI leg
 -- | plays its pad; everything else sends the note it is given.
 newLeg :: Source -> Destination -> Leg
 newLeg src d = { dest: d, offsetMs: 0.0, on: true, note }
   where
   note = case src, d of
     SDrumLane i, DMidi _ -> drumPad i
-    SDrumLane i, DContinuo _ -> drumPad i
     _, _ -> -1
 
 -- | The wire a leg sends down: its destination's, with the leg's own note
@@ -386,7 +381,6 @@ legWire leg = wireOf leg.dest <#> \w ->
   where
   plain = case _ of
     DMidi _ -> true
-    DContinuo _ -> true
     _ -> false
 
 -- | A source and where it goes. Nothing plays a source its legs don't reach:
@@ -570,9 +564,6 @@ setDestField field v = case _ of
     "jack" -> DEs9Cv d { jack = clamp 1 8 v }
     "gate" -> DEs9Cv d { gate = clamp 0 8 v }
     _ -> DEs9Cv d
-  DContinuo d -> case field of
-    "channel" -> DContinuo d { channel = clamp 1 16 v }
-    _ -> DContinuo d
   DRample d -> case field of
     "channel" -> DRample d { channel = clamp 1 16 v }
     "voice" -> DRample d { voice = clamp 1 4 v }
@@ -656,7 +647,6 @@ reachOf ports = case _ of
   DGeode _ -> Reachable
   -- Played by the rig, its allocator in Reef.Articulation.
   DPoly _ -> if ports.rigUp then Reachable else NeedsRig
-  DContinuo _ -> portReach "continuo"
   DRample d -> portReach d.port
   DRamplePoly d -> portReach d.port
   where
@@ -748,7 +738,7 @@ type RampleWire =
 -- |
 -- | An FH-2 envelope or gate is a trigger: sliding into it means nothing, and
 -- | retriggering it per ratchet would be a different musical decision from the
--- | one the player made in the note grid. A MIDI or continuo destination is a
+-- | one the player made in the note grid. A MIDI destination is a
 -- | line. Odonus branches on this so its expressive logic runs where it applies
 -- | and nowhere else.
 -- | Whether a destination is a modular INTERFACE (the ES-9, the FH-2, or an
@@ -769,7 +759,6 @@ isInterface = case _ of
 carriesLine :: Destination -> Boolean
 carriesLine = case _ of
   DMidi _ -> true
-  DContinuo _ -> true
   -- A TRIGGER, despite being pitched. Each note is a fresh start-point CC and a
   -- fresh strike of a slice; there is no continuous pitch to slide along, so
   -- legato and portamento have nothing to act on. Saying `true` here would let
@@ -803,7 +792,6 @@ wireOf = case _ of
   -- `DFh2Gate` carries both halves — see its comment.
   DFh2Gate d -> Just { port: fh2Port, channel: fh2GateChannel, noteOverride: Just d.note, rample: Nothing }
   DFh2Voice d -> Just { port: fh2Port, channel: d.channel, noteOverride: Nothing, rample: Nothing }
-  DContinuo d -> Just { port: "continuo", channel: d.channel, noteOverride: Nothing, rample: Nothing }
   -- The trigger note is the note, always; the PITCH becomes a CC, and the emit
   -- path reads it off `rample` rather than from `note`.
   DRample d -> Just

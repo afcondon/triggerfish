@@ -287,12 +287,12 @@ stageFromPath fallbackLens segs = case segs of
 
 -- | Where Vetula's chord/path AUDITION goes, chosen in the shell's routing modal
 -- | (2026-08-01): Off (muted), Synth (Vetula's own Geode synth, `Vetula.Sound`;
--- | was a Web Audio electric piano, 2026-10-06), Continuo (the piano+strings VST preview via the "continuo"
--- | virtual port), or Midi (the rig/IAC bus, on the preview channel). The shell
+-- | was a Web Audio electric piano, 2026-10-06), or Midi (the rig/IAC bus, on
+-- | the preview channel; Continuo, a hosted VST, went 2026-12-14). The shell
 -- | drives this with SetAuditionQ; connectMidi picks the port from it. Whenever
 -- | no port answers, the audition falls back to the synth, so a page with
 -- | nothing installed still sounds.
-data AuditionSel = AuditionOff | AuditionSynth | AuditionContinuo | AuditionMidi
+data AuditionSel = AuditionOff | AuditionSynth | AuditionMidi
 
 -- | How an audition plays a chord (plan: "From exploring to progressions"):
 -- | a sticky lens, shown in the bar and set by the number keys on the field.
@@ -304,13 +304,13 @@ derive instance eqAuditionStyle :: Eq AuditionStyle
 
 derive instance eqAuditionSel :: Eq AuditionSel
 
--- | The sound chip's names, and its cycle: synth → continuo → MIDI → off.
--- | "browser" is what the synth was stored as, and still reads as it.
+-- | The sound chip's names, and its cycle: synth → MIDI → off. "browser" is
+-- | what the synth was stored as, and "continuo" a choice that is gone: both
+-- | read as the synth.
 soundValue :: AuditionSel -> String
 soundValue = case _ of
   AuditionOff -> "off"
   AuditionSynth -> "synth"
-  AuditionContinuo -> "continuo"
   AuditionMidi -> "midi"
 
 soundFromValue :: String -> Maybe AuditionSel
@@ -318,19 +318,15 @@ soundFromValue = case _ of
   "off" -> Just AuditionOff
   "synth" -> Just AuditionSynth
   "browser" -> Just AuditionSynth
-  "continuo" -> Just AuditionContinuo
+  "continuo" -> Just AuditionSynth
   "midi" -> Just AuditionMidi
   _ -> Nothing
 
 nextSound :: AuditionSel -> AuditionSel
-nextSound sel = if Web.onTheWeb && next sel == AuditionContinuo then next AuditionContinuo else next sel
-  where
-  -- on the web there is no continuo (it is the install's): browser → MIDI → off
-  next = case _ of
-    AuditionSynth -> AuditionContinuo
-    AuditionContinuo -> AuditionMidi
-    AuditionMidi -> AuditionOff
-    AuditionOff -> AuditionSynth
+nextSound = case _ of
+  AuditionSynth -> AuditionMidi
+  AuditionMidi -> AuditionOff
+  AuditionOff -> AuditionSynth
 
 -- | A chord's short name from its root + quality (major bare, minor "m", else
 -- | the bare root).
@@ -533,7 +529,7 @@ type State =
   , nextId :: Int
   , midiOut :: Maybe Midi.MidiOut
   , midiName :: String
-  , auditionSel :: AuditionSel      -- where the audition goes (Off/Continuo/Midi); shell-driven
+  , auditionSel :: AuditionSel      -- where the audition goes (Off/Synth/Midi); shell-driven
   , voiceMenu :: Array Sound.MenuItem   -- the sound menu: Vetula's synth's presets (`Vetula.Sound`)
   , previewChan :: Int              -- the MIDI channel chord/path AUDITION plays on (own
                                     -- routable channel, so ATLANTIS preview can be cued
@@ -668,7 +664,7 @@ type State =
   , lastHeard :: Maybe ChordNode
   , style :: AuditionStyle
   -- the viewer chose where auditions sound (the chip, or the shell's ⌥1);
-  -- until then, the browser, and Continuo once the rig answers
+  -- until then, the synth
   , soundChosen :: Boolean
   -- The chord in hand when it is loose (`Hand`'s `Loose`): a click takes it;
   -- space hears it, return puts it, esc lets it go.
@@ -852,7 +848,7 @@ data Action
   | VoiceSend Int (Maybe HarmonyRoute.Input) -- send voice n's chords to an Odonus input; Nothing: stop
   | StaffDrop Event        -- a progression dropped on the staff: open it
   | VoicePulse Int         -- a note sounded on channel n: its voice's tile pulses
-  | CycleSound             -- where previews sound: browser, continuo, MIDI, off
+  | CycleSound             -- where previews sound: synth, MIDI, off
   | ChooseVoice String     -- the sound menu's choice (`Sound.choose`)
   | SetSideDensity Int
   | LevelWheel Event Number -- the wheel over the field: step the level of detail
@@ -908,7 +904,7 @@ data SourceQuery a
   -- (Vetula stores WebMIDI 0..15 internally).
   | AskPreviewChan (Int -> a)
   | SetPreviewChanC Int a
-  -- Where the audition goes (routing modal's per-machine cycle): Off/Continuo/Midi.
+  -- Where the audition goes (routing modal's per-machine cycle): Off/Synth/Midi.
   | SetAuditionQ AuditionSel a
   -- `SetRestingScale` is where the macro `# scale` verb lands (root pc +
   -- intervals): an override of the key's scale, published as `vetula/key`.
@@ -964,7 +960,7 @@ component = H.mkComponent
       , nextId: 100          -- generated children start here; seeds are 0..17
       , midiOut: Nothing
       , midiName: "…"
-      , auditionSel: AuditionSynth    -- the synth until the rig answers (then Continuo)
+      , auditionSel: AuditionSynth    -- the synth, until the viewer chooses
       , voiceMenu: []
       -- chord/path auditions default to the canonical Vetula channel (MIDI ch 5,
       -- where the standard config parks a pad/strings) — `playChord` sends this raw
@@ -1451,8 +1447,7 @@ startWith key focusId chords0 = do
         s { key = key, lattice = latticeFor key, bankPads = bankPadsFor key s.padRoll, chords = placed }
 
 -- | Send auditions somewhere new, and find its port. `connectMidi` asks Web-MIDI
--- | for it: Continuo's "continuo" virtual port when live, else the IAC bus to the
--- | rig. Asked from Initialize and from the sound chip (CycleSound), whose click
+-- | for it: the IAC bus to the rig. Asked from Initialize and from the sound chip (CycleSound), whose click
 -- | is the user gesture Chrome needs to prompt.
 setSound :: forall m. MonadAff m => AuditionSel -> H.HalogenM State Action Slots Output m Unit
 setSound sel = do
@@ -1460,7 +1455,7 @@ setSound sel = do
   case sel of
     AuditionOff -> H.modify_ _ { midiOut = Nothing, midiName = "muted" }
     AuditionSynth -> H.modify_ _ { midiOut = Nothing, midiName = "synth" }
-    _ -> connectMidi   -- re-pick the output port (continuo vs IAC) for the new mode
+    AuditionMidi -> connectMidi
 
 connectMidi :: forall m. MonadAff m => H.HalogenM State Action Slots Output m Unit
 connectMidi = do
@@ -1473,7 +1468,7 @@ connectMidi = do
       -- Off: no output at all.
       AuditionOff -> HS.notify midiL (MidiReady Nothing "muted")
       AuditionSynth -> HS.notify midiL (MidiReady Nothing "synth")
-      -- Midi: the rig/IAC bus only (the rig is the audition, no Continuo fallback).
+      -- Midi: the rig/IAC bus.
       AuditionMidi -> do
         miac <- Midi.findOutput access midiPortName
         names <- Midi.outputNames access
@@ -1481,20 +1476,6 @@ connectMidi = do
               Just _ -> midiPortName <> " ✓"
               Nothing -> "no '" <> midiPortName <> "' — ports: " <> joinWith ", " names
         HS.notify midiL (MidiReady miac nm)
-      -- Continuo: the VST preview port when live, else fall back to IAC.
-      AuditionContinuo -> do
-        mcont <- Midi.findOutput access "continuo"
-        miac <- Midi.findOutput access midiPortName
-        names <- Midi.outputNames access
-        let mout = case mcont of
-              Just _ -> mcont
-              Nothing -> miac
-            nm = case mcont of
-              Just _ -> "continuo ✓"
-              Nothing -> case miac of
-                Just _ -> midiPortName <> " ✓"
-                Nothing -> "no '" <> midiPortName <> "'/continuo — ports: " <> joinWith ", " names
-        HS.notify midiL (MidiReady mout nm)
 
 handleAction :: forall m. MonadAff m => Action -> H.HalogenM State Action Slots Output m Unit
 handleAction a = do
@@ -1778,11 +1759,6 @@ handleActionCore :: forall m. MonadAff m => Action -> H.HalogenM State Action Sl
 handleActionCore = case _ of
   StageOpen -> do
     H.modify_ _ { stageCards = Nothing, stageProgs = Nothing, stageClips = Nothing, stageKey = Nothing }
-    -- The rig answered, so this is not the zero-install page: unless the
-    -- viewer chose, auditions go to Continuo (which falls back to the
-    -- browser if no port answers).
-    st0 <- H.get
-    when (not st0.soundChosen && st0.auditionSel == AuditionSynth) (setSound AuditionContinuo)
     st <- H.get
     for_ st.binnacle \bin -> liftEffect do
       Transport.send (Binnacle.socket bin) SC.subscribeLine
@@ -3883,7 +3859,7 @@ playChord c = do
 -- | note on its own source channel (`odonusHeadChannel headIdx`, matching ORIGINAL-mode
 -- | playback), with its recorded velocity + gate, staggered by its rebased onset. No
 -- | tempo re-map and no transform stack: this is "hear the recording as recorded",
--- | routed through whatever output the shell has Vetula pointed at (Continuo / IAC).
+-- | routed through whatever output the shell has Vetula pointed at (IAC).
 -- | How far ahead the REPLAY loop queues notes. One frame's worth plus slack: a
 -- | stop leaves at most this much already in WebMIDI's queue.
 replayLookaheadMs :: Number

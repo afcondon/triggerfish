@@ -64,6 +64,7 @@ module Triggerfish.Geode
   , play
   , playPart
   , silence
+  , silenceSynth
   , warm
   , refresh
   , hostOwned
@@ -692,6 +693,14 @@ silence = do
   live <- Ref.read state.live
   for_ live close
   Ref.write (map (\l -> l { voices = (RV.allOff 0.0 l.voices).voices, heldUntil = map (const 0.0) l.heldUntil }) live) state.live
+
+-- | One synth's note-off now, the others left playing.
+silenceSynth :: String -> Effect Unit
+silenceSynth name = do
+  live <- Ref.read state.live
+  for_ (Map.lookup name live) \l -> do
+    close l
+    Ref.write (Map.insert name (l { voices = (RV.allOff 0.0 l.voices).voices, heldUntil = map (const 0.0) l.heldUntil }) live) state.live
 
 close :: Live -> Effect Unit
 close l = case l.rack of
