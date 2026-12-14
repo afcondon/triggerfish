@@ -14,6 +14,7 @@ module Vetula.App where
 import Prelude
 
 import Triggerfish.Web as Web
+import Triggerfish.Harmony.Channel as HarmonyChannel
 
 import Control.Alt ((<|>))
 
@@ -1503,6 +1504,25 @@ handleAction a = do
   -- the cards changed (any edit, by hand or from the stage): publish what differs
   unless (unsafeRefEq before after) publishCards
   publishKey
+  when Web.onTheWeb (H.get >>= liftEffect <<< HarmonyChannel.post <<< heardNow)
+
+-- | What web Vetula says to the pages that follow it (`Harmony.Channel`): its
+-- | key, and the chord sounding: under the playhead while it plays (the
+-- | audition card first, then any card that sounds), else the chord last
+-- | heard. On the rig the routes carry this instead.
+heardNow :: State -> HarmonyChannel.Heard
+heardNow st = { key: Route.printKey (contextKey st), chord: fromMaybe [] (playing <|> map playNotes st.lastHeard) }
+  where
+  playing
+    | not st.playing = Nothing
+    | otherwise =
+        let
+          audition = st.auditionCard >>= \ac -> find (\b -> b.cardId == ac.cardId) st.perfBoxes
+          sounding = filter (\b -> not b.muted && isJust b.seq) st.perfBoxes
+        in
+          Array.head (mapMaybe (\b -> case boxCurrentChord b st.pulse of
+              Just ns | length ns > 0 -> Just ns
+              _ -> Nothing) (Array.fromFoldable audition <> sounding))
 
 -- | The audition card as the progression and the style say it should be:
 -- | one chord a bar, arpeggiated if the style is.

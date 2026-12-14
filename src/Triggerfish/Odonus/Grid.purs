@@ -57,6 +57,7 @@ import Triggerfish.Geode as Geode
 import Binnacle.Transport as Transport
 import Reef.Input as RI
 import Reef.Route as Route
+import Triggerfish.Harmony.Channel as Channel
 import Triggerfish.Odonus.Feeds as Feeds
 import Triggerfish.Odonus.Samples as Samples
 import Reef.Engine (Patterns, odoPatterns)
@@ -155,7 +156,7 @@ component material =
         -- one-stop view of the whole setup; Odonus's own eDSL pane is for
         -- when you want to inspect just this module.
         , collapsed: [ "SOURCE" ], lastTap: "", lastTapMicros: 0.0
-        , reconciled: false, feedsSeen: { grid: Route.Unfed, out: Route.Unfed }
+        , reconciled: false, feedsSeen: { grid: Route.Unfed, out: Route.Unfed }, follow: Channel.FollowOff, vetulaHeard: Nothing, chordSent: Nothing
         , samples: Samples.noSamples, sampleAsked: Nothing, lastSample: Nothing, routesText: Nothing, locks: []
         , presets: [], identity: Nothing, lastChip: Nothing }
     , render
@@ -565,6 +566,31 @@ machineSlug = case _ of
   Grid -> "odonus"
   Line -> "melichthys"
 
+-- | Web only: take from Vetula what this page follows (`Harmony.Channel`),
+-- | as the rig's feeds would give it. Its key feeds the grid, through the
+-- | same `feedInputs` the rig's `odonus/feeds` go through; its chord, when
+-- | followed, is the output's chord, as the rig's sample of a pattern sets it
+-- | (`SetSampled`). Following nothing gives both back to Odonus's own.
+followVetula :: forall o m. MonadAff m => H.HalogenM State Action Slots o m Unit
+followVetula = do
+  st <- H.get
+  let
+    key = st.vetulaHeard >>= \h -> hush (Route.parseKey h.key)
+    new = { grid: if st.follow == Channel.FollowOff then Route.Unfed else maybe Route.Unfed Route.FeedKey key, out: Route.Unfed }
+    chord = case st.follow, st.vetulaHeard of
+      Channel.FollowChord, Just h | not (Array.null h.chord) -> Just h.chord
+      _, _ -> Nothing
+  for_ (Route.feedInputs st.feedsSeen new) enqueue
+  when (chord /= st.chordSent) $
+    enqueue (RI.SetSampled chord Nothing Nothing Nothing Nothing Nothing)
+  H.modify_ _ { feedsSeen = new, chordSent = chord }
+
+-- | The name a page keeps its choice under.
+followPage :: Material -> String
+followPage = case _ of
+  Grid -> "odonus"
+  Line -> "melichthys"
+
 storeOf :: Material -> Store.Keys
 storeOf = case _ of
   Grid -> Store.odonusKeys
@@ -575,6 +601,15 @@ dispatch = case _ of
   Initialize -> do
     material <- H.gets _.material
     let store = storeOf material
+    -- web: follow a Vetula open in this browser, if this page was asked to
+    when Web.onTheWeb do
+      f <- liftEffect (Channel.loadFollow (followPage material))
+      H.modify_ _ { follow = f }
+      { emitter: heardE, listener: heardL } <- liftEffect HS.create
+      _ <- H.subscribe heardE
+      liftEffect do
+        Channel.listen (HS.notify heardL <<< HeardVetula)
+        Channel.ask
     -- Announce the opening stage so the shell can write a COMPLETE URL from a cold
     -- start (`#{slug}/{stage}`, not the bare `#{slug}`). Without this the address
     -- bar under-specifies until you touch a stage tab — still a valid route, since
@@ -1200,6 +1235,14 @@ dispatch = case _ of
       liftEffect (Synth.save xs *> Geode.refresh)
       readSoundLib
   RevealCalcite -> H.modify_ _ { soundCurious = true }
+  HeardVetula h -> do
+    H.modify_ _ { vetulaHeard = Just h }
+    followVetula
+  SetFollow f -> do
+    material <- H.gets _.material
+    liftEffect (Channel.saveFollow (followPage material) f)
+    H.modify_ _ { follow = f }
+    followVetula
   PlayHere hs -> do
     st <- H.get
     let

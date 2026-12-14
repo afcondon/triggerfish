@@ -18,7 +18,7 @@ module Triggerfish.Odonus.View.Key (outputPiece, gridPiece) where
 import Reef.Vetula.VoiceName (voiceLetter)
 import Prelude
 
-import Data.Array (elem, mapWithIndex, range, take)
+import Data.Array (elem, mapWithIndex, nub, range, take)
 import Data.Either (hush)
 import Data.Int as Int
 import Halogen.HTML.Events as HE
@@ -33,6 +33,9 @@ import Halogen as H
 import Halogen.HTML as HH
 import Reef.PitchSet (PitchSet(..))
 import Triggerfish.Odonus.Model as M
+import Triggerfish.Harmony.Channel as Channel
+import Data.Tuple (Tuple(..))
+import Data.String.Common (joinWith)
 import Triggerfish.Scale as Scale
 import Triggerfish.Odonus.Grid.Types (Action(..), Material(..), Slots, State)
 import Triggerfish.Odonus.Grid.Widgets (engrave, style)
@@ -77,7 +80,10 @@ quantPieces s = case _ of
   -- build, or the rig down) nothing can be routed here, so it shows locked
   -- and inert, and says why (AC, 2026-10-28)
   lockOf i =
-    if Web.onTheWeb || isNothing s.binnacle then
+    -- the web build follows a Vetula open in the same browser, if asked
+    -- (`Harmony.Channel`): the choice sits on the grid's piece
+    if Web.onTheWeb then (if i == Route.OdonusGrid then [ followSelect ] else [])
+    else if isNothing s.binnacle then
       [ HH.span
           [ HH.attr (HH.AttrName "title") (if Web.onTheWeb
               then if s.material == Line
@@ -98,10 +104,19 @@ quantPieces s = case _ of
           [ HH.i [ HP.class_ (HH.ClassName (if locked i then "fa-solid fa-lock" else "fa-solid fa-lock-open")) ] [] ] ]
         <> (if locked i && isJust (Route.sourceOf i routes)
               then [ from ("held off: " <> provenance i s) ] else [])
+  followSelect =
+    HH.select
+      [ HE.onValueChange \v -> SetFollow (fromMaybe Channel.FollowOff (Channel.followFromKey v))
+      , HH.attr (HH.AttrName "title") "Follow a Vetula open in this browser: its key sets the grid's scale; with its chord, the output snaps to the chord Vetula is playing"
+      , selectStyle "" ]
+      (map (\(Tuple f label) -> HH.option [ HP.value (Channel.followKey f), HP.selected (f == s.follow) ] [ HH.text label ])
+        [ Tuple Channel.FollowOff "own scale", Tuple Channel.FollowKey "follow Vetula\x2019s key", Tuple Channel.FollowChord "follow Vetula\x2019s key and chord" ])
   outChromatic = map _.pattern s.odo.outScale == Just "chromatic"
   -- Grid: a route says where it comes from; a line names what it set; else
   -- Odonus's own scale, chosen here (the taster's only harmony, in Solo)
   gridBody _
+    | Web.onTheWeb && s.feedsSeen.grid /= Route.Unfed = [ named (Scale.rootName ctx.rootPc <> " " <> ctx.name), from "Vetula\x2019s key" ]
+    | Web.onTheWeb && s.follow /= Channel.FollowOff = [ rootSelect, scaleSelect, from "no Vetula open: Odonus\x2019s own" ]
     -- fed by Vetula: where it comes from is the name, and the chords below
     -- say what it holds (the pattern itself is the rig's business)
     | fromVetula Route.OdonusGrid = [ named (provenance Route.OdonusGrid s), unplug Route.OdonusGrid ]
@@ -115,6 +130,7 @@ quantPieces s = case _ of
   -- Output: a route, a line, or Odonus's own choice: the grid's set, or
   -- chromatic (AC: null quantisation at both)
   outBody _
+    | Web.onTheWeb, Just c <- s.chordSent = [ named (joinWith " " (map Scale.rootName (nub (map (\n -> mod n 12) c)))), from "Vetula\x2019s chord" ]
     | fromVetula Route.OdonusOut = [ named (provenance Route.OdonusOut s), unplug Route.OdonusOut ]
     | routed Route.OdonusOut = [ named outName, from (provenance Route.OdonusOut s), unplug Route.OdonusOut ]
     | isJust s.odo.harmony || (isJust s.odo.outScale && not outChromatic) = [ named outName, from "a line in Limulus" ]

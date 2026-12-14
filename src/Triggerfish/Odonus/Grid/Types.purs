@@ -45,6 +45,7 @@ import Web.UIEvent.KeyboardEvent (KeyboardEvent)
 import Reef.Input as RI
 import Reef.Melichthys as Melichthys
 import Reef.Route as Route
+import Triggerfish.Harmony.Channel as Channel
 import Triggerfish.Odonus.Samples as Samples
 import Triggerfish.Odonus.Model as M
 import Reef.Voices as RV
@@ -423,6 +424,12 @@ type State =
   -- (Triggerfish.Odonus.Feeds): applied here unless the rig is sounding,
   -- whose own moves then arrive as reef-inputs.
   , feedsSeen :: Route.Feeds
+  -- web only (`Harmony.Channel`): what this page takes from a Vetula open in
+  -- the same browser, what it last heard, and the chord it last gave the
+  -- output, so a repeat is not queued
+  , follow :: Channel.Follow
+  , vetulaHeard :: Maybe Channel.Heard
+  , chordSent :: Maybe (Array Int)
   -- Odonus's patterns sampled by the rig for this page to play itself
   -- (Triggerfish.Odonus.Samples): what it holds, what it last asked for, and
   -- the sample last applied (applied only when it changes, as the rig does).
@@ -505,6 +512,8 @@ data Action
   | ToggleSoundModal
   | HeadPreset Int String   -- a head's sound, "<engine>:<preset>", on its synth (or part)
   | RevealCalcite           -- the easter egg: Calcite among the heads' sounds
+  | HeardVetula Channel.Heard  -- web: Vetula said its key and chord
+  | SetFollow Channel.Follow   -- web: what to take from Vetula
   | PlayHere (Array Int)    -- these heads on their parts of the odonus synth
   | SetVoicesText String    -- a VOICES strategy as its text; "off" clears
   | SetHeadRestart Int Boolean  -- head, its pattern restarting with its ring
