@@ -239,6 +239,9 @@
     <linearGradient id="g-vetula" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#a88a2c"/><stop offset=".45" stop-color="#b99a3a"/><stop offset=".62" stop-color="#7f8d86"/><stop offset="1" stop-color="#5d7b98"/>
     </linearGradient>
+    <linearGradient id="g-melichthys" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f1817"/><stop offset=".6" stop-color="#2e2422"/><stop offset="1" stop-color="#3d3230"/>
+    </linearGradient>
     <linearGradient id="g-balistes" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#7d846a"/><stop offset="1" stop-color="#a3a88f"/>
     </linearGradient>
@@ -292,6 +295,26 @@
   </symbol>
 
   <!-- Balistes capriscus: olive-grey with darker saddles and blue dots. -->
+  <!-- Melichthys vidua, the pinktail: near-black, white dorsal and anal
+       fins, a rose tail with a white margin, yellow pectorals and snout.
+       (Melichthys niger, the black durgon, is Odonus niger again.) -->
+  <symbol id="sp-melichthys" viewBox="0 0 200 120">
+    <use href="#t-crescent" fill="#e48aa4"/>
+    <path d="M192,30 C182,50 182,76 192,96" fill="none" stroke="#f7f3ec" stroke-width="2.4" style="display:var(--detail,inline)"/>
+    <use href="#p-dorsal" fill="#f4f1ea"/>
+    <use href="#p-anal" fill="#f4f1ea"/>
+    <g style="display:var(--fine,inline)" fill="none" stroke="#2a2220" stroke-width="1.4">
+      <path d="M104,28 C118,16 136,20 148,42"/><path d="M104,98 C118,110 136,106 148,84"/>
+    </g>
+    <use href="#p-spine" fill="#2a2220"/>
+    <use href="#p-body" fill="url(#g-melichthys)"/>
+    <g clip-path="url(#c-body)" style="display:var(--detail,inline)">
+      <path d="M8,58 C14,52 22,54 26,62 C22,70 14,72 8,68 Z" fill="#d9a441"/>
+    </g>
+    <use href="#p-pectoral" fill="#e2b545"/>
+    <path d="M65,54 C61,60 61,68 65,74" fill="none" stroke="#120e0d" stroke-width="1.5" style="display:var(--detail,inline)"/>
+    <circle cx="56" cy="45" r="6" fill="#0d0a09"/><circle cx="56" cy="45" r="2.6" fill="#e48aa4"/>
+  </symbol>
   <symbol id="sp-balistes" viewBox="0 0 200 120">
     <use href="#t-crescent" fill="#6e755e"/>
     <use href="#p-dorsal" fill="#737a62"/>
@@ -528,6 +551,7 @@
             <li><svg class="ico" viewBox="0 0 48 48" style="transform:none;width:21px;margin-inline:6px 7px"><use href="#ic-ears"/></svg><span><a href="dashboard.html">Dashboard</a><span class="what">the chart; routing; the rig</span></span></li>
             <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-odonus"/></svg><span><a href="odonus.html">Odonus</a><span class="what">melody, four playheads</span></span></li>
             <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-vetula"/></svg><span><a href="vetula.html">Vetula</a><span class="what">harmony, grown by ear</span></span></li>
+            <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-melichthys"/></svg><span><a href="melichthys.html">Melichthys</a><span class="what">the heads over one drawn line</span></span></li>
             <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-balistes"/></svg><span><a href="balistes.html">Balistes</a><span class="what">drums</span></span></li>
             <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-selene"/></svg><span><a href="selene.html">Selene</a><span class="what">signals for the modular, by line or by drag</span></span></li>
             <li><svg class="fish" viewBox="0 0 200 120"><use href="#sp-conspicillum"/></svg><span><a href="/conspicillum/">Conspicillum</a><span class="what">the sample loupe</span></span></li>
@@ -539,7 +563,7 @@
         <section class="box">
           <h3>Soundings</h3>
           <table class="soundings">
-            <tr><th>Surface</th><td>A browser, nothing installed: Vetula and Odonus are at <span class="mono">vetula.trigger-fish.app</span> and <span class="mono">odonus.trigger-fish.app</span>. Hear them on Geode, Mutable Instruments' alternative firmwares compiled to run in the page: Opal's strings for Vetula, Obsidian and Opal for Odonus's heads. What you save stays in that browser.</td></tr>
+            <tr><th>Surface</th><td>A browser, nothing installed: Vetula, Odonus and Melichthys are at <span class="mono">trigger-fish.app</span>, with the Dashboard, and open in one browser they hear each other: Odonus and Melichthys can follow Vetula's key and chords. Hear them on Geode, Mutable Instruments' alternative firmwares compiled to run in the page: Opal's strings for Vetula, Obsidian and Opal for Odonus's heads. What you save stays in that browser.</td></tr>
             <tr><th>Keeping</th><td>Amphora, the store. Everything in the machines' drawers, by name and with every version, the same in every browser; a page keeps a copy, and works while it is away.</td></tr>
             <tr><th>The trunk</th><td>Diaphus and Architeuthis. The rig plays, on Link's beat: Limulus's voices and lines, Vetula shaping Odonus. Every rig path needs both.</td></tr>
             <tr><th>Branches</th><td>Each independent of the others:

@@ -92,12 +92,10 @@ static-geode:
 	@echo "  ✓ geode $$(node -p 'require(process.argv[1]).version' $(abspath $(GEODE))/version.json) → $(GEODE_TO)"
 
 static-apex:
-	@# the apex, trigger-fish.app: the Gazette, its two playable machines
-	@# pointed at their sites and the rest at the installed rig
+	@# the apex, trigger-fish.app: the Gazette, its machines beside it
+	@# (`static-solo`) and the rest pointed at the installed rig
 	@a=$(SITES)/triggerfish; mkdir -p $$a/img; \
-	  sed -e 's#href="vetula.html"#href="https://vetula.trigger-fish.app"#g' \
-	      -e 's#href="odonus.html"#href="https://odonus.trigger-fish.app"#g' \
-	      -e 's#href="\(balistes.html\|selene.html\|dashboard.html\|/limulus/\|/conspicillum/\|/quadrat.html\)"#href="index.html\#installed"#g' \
+	  sed -e 's#href="\(balistes.html\|selene.html\|/limulus/\|/conspicillum/\|/quadrat.html\)"#href="index.html\#installed"#g' \
 	      public/about.html > $$a/gazette.html; \
 	  cp public/img/verrill-architeuthis-1882.webp public/img/CREDITS.md $$a/img/; \
 	  cp public/favicon.svg $$a/; \
