@@ -15,7 +15,9 @@ export const loadImpl = () => {
   }
 };
 
-const nullsOf = (p) => ({ patch: p.patch ?? {}, mod: p.mod ?? null, preset: p.preset ?? null, tween: p.tween ?? null });
+// a part's engine is absent from parts stored before mixed-parts: null,
+// which PureScript reads as Obsidian
+const nullsOf = (p) => ({ engine: p.engine ?? null, patch: p.patch ?? {}, mod: p.mod ?? null, preset: p.preset ?? null, tween: p.tween ?? null });
 
 // a part stores as a synth does: no key for what is unset
 const keysOf = ({ mod, preset, tween, ...rest }) => ({
