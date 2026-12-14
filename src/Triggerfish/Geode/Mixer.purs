@@ -77,9 +77,15 @@ view env =
     | isParts s.firmware = Array.range 0 (Parts.outputs - 1) <#> \k ->
         let on = Array.filter (\n -> Parts.outOf s n == k) (Array.range 1 partCount)
         in busRow (Parts.busOf s.name k)
-             (s.name <> " · out " <> show (k + 1))
-             ("output " <> show (k + 1) <> " of " <> s.name <> ": " <> (if Array.null on then "no part" else "part" <> (if Array.length on > 1 then "s " else " ") <> String.joinWith ", " (map show on)))
-    | otherwise = [ busRow s.name s.name (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ]
+             (rowName s.name <> " · out " <> show (k + 1))
+             ("output " <> show (k + 1) <> " of " <> s.name <> (if s.name == "odonus" then ", the heads Odonus and Melichthys share" else "") <> ": " <> (if Array.null on then "no part" else "part" <> (if Array.length on > 1 then "s " else " ") <> String.joinWith ", " (map show on)))
+    | otherwise = [ busRow s.name (rowName s.name) (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ]
+  -- Odonus's parts are the heads of Odonus and Melichthys alike, and
+  -- Melichthys's own synth only its ground's strings (AC, 2026-12-14)
+  rowName = case _ of
+    "odonus" -> "heads"
+    "melichthys" -> "melichthys strings"
+    n -> n
   busRow name label title =
     let st = strip name env.mix
     in HH.tr [ cls (if st.mute then "muted" else "") ]

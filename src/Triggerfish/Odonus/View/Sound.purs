@@ -110,7 +110,7 @@ soundModal heads =
         [ HH.div [ style "display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px" ]
             [ HH.span [ HE.onDoubleClick \_ -> RevealCalcite, style $ engrave <> ";font-size:12px;user-select:none" ] [ HH.text "SOUND" ] ]
         , HH.div [ style "font-size:11px;opacity:0.75;margin-bottom:12px;line-height:1.35" ]
-            [ HH.text "Each head plays a part of its own: four voices, a string quartet. Choose each one's sound, on Obsidian, Rings or Opal's strings; tweak it in Cenote." ]
+            [ HH.text "Each head plays a part of its own: four voices, a string quartet. Choose each one's sound, on Obsidian, Rings or Opal's strings; tweak it in Cenote. Odonus and Melichthys share these four: a sound chosen here is the same head's on the other." ]
         , HH.div [ style "display:flex;flex-direction:column;gap:8px;margin-bottom:14px" ] (map row heads)
         , HH.div [ style "display:flex;justify-content:space-between;align-items:center" ]
             [ if null away then HH.span_ []
