@@ -44,7 +44,7 @@ import Triggerfish.Geode.Modulation (Modulation)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Tween (TweenTo)
 import Reef.Voices (Assign(..), Instrument, Overflow(..), geodePlaits, geodeRings)
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule, isKit, isParts)
+import Triggerfish.Geode.Firmware (Firmware(..), firmwareFromKey, firmwareKey, firmwareModule, isParts, ownsVoices)
 
 -- | Every param the synth sets, by name.
 type Patch = Object Number
@@ -91,7 +91,7 @@ maxVoices = 8
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
 newSynth name f =
-  { name, firmware: f, voices: if isKit f || isParts f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none
+  { name, firmware: f, voices: if ownsVoices f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none
   , preset: if isParts f then Nothing else Just "init"
   , tween: Nothing
   , parts: if isParts f then Array.replicate partCount newPart else [] }

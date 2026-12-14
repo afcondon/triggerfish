@@ -14,7 +14,7 @@ import Effect (Effect)
 import Effect.Console (log)
 import Foreign.Object as Object
 import Test.Assert (assert')
-import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey)
+import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey, ownsVoices)
 import Triggerfish.Geode.Modulation (Source(..))
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec)
@@ -168,6 +168,9 @@ runCenoteTests = do
     pluck = Presets.lookup Obsidian "pluck" Presets.defaults
     onPart3 = map (\p -> Instruments.useSound "odonus" (Just 3) (Presets.presetSound p) Instruments.defaults) pluck
     partPreset n xs = Array.find (\x -> x.name == "odonus") xs >>= \x -> x.parts !! (n - 1) >>= _.preset
+  assert' "Opal gives notes to its voices itself: one module, no pool; five starters and init"
+    ( (newSynth "opal" Opal).voices == 1 && ownsVoices Opal && not (ownsVoices Obsidian)
+        && map _.name (Presets.forFirmware Opal Presets.defaults) == [ "init", "strings", "low strings", "choir", "glass organ", "slow swell" ] )
   assert' "a preset chosen for head III lands on part 3 alone"
     ( (onPart3 >>= partPreset 3) == Just "pluck" && (onPart3 >>= partPreset 2) == Nothing )
   where

@@ -11,6 +11,7 @@ module Triggerfish.Geode.Firmware
   , firmwareSummary
   , isKit
   , isParts
+  , ownsVoices
   ) where
 
 import Prelude
@@ -20,13 +21,13 @@ import Data.Maybe (Maybe)
 
 -- | A closed type, so a firmware geode-web does not ship is a build error
 -- | rather than a silent voice.
-data Firmware = Obsidian | Mica | Galena | Calcite | ObsidianKit | ObsidianParts
+data Firmware = Obsidian | Mica | Galena | Calcite | ObsidianKit | ObsidianParts | Opal
 
 derive instance Eq Firmware
 derive instance Ord Firmware
 
 allFirmwares :: Array Firmware
-allFirmwares = [ Obsidian, Mica, Galena, Calcite, ObsidianKit, ObsidianParts ]
+allFirmwares = [ Obsidian, Mica, Galena, Calcite, ObsidianKit, ObsidianParts, Opal ]
 
 -- | Its name in geode-web, which is also its stored spelling: a wire format.
 firmwareKey :: Firmware -> String
@@ -37,6 +38,7 @@ firmwareKey = case _ of
   Calcite -> "calcite"
   ObsidianKit -> "obsidian-kit"
   ObsidianParts -> "obsidian-parts"
+  Opal -> "opal"
 
 firmwareFromKey :: String -> Maybe Firmware
 firmwareFromKey k = find (\f -> firmwareKey f == k) allFirmwares
@@ -49,6 +51,7 @@ firmwareLabel = case _ of
   Calcite -> "Calcite"
   ObsidianKit -> "Obsidian kit"
   ObsidianParts -> "Obsidian parts"
+  Opal -> "Opal"
 
 -- | The module the firmware runs on.
 firmwareModule :: Firmware -> String
@@ -59,6 +62,7 @@ firmwareModule = case _ of
   Calcite -> "Rings"
   ObsidianKit -> "Plaits"
   ObsidianParts -> "Plaits"
+  Opal -> "Rings"
 
 firmwareSummary :: Firmware -> String
 firmwareSummary = case _ of
@@ -68,6 +72,7 @@ firmwareSummary = case _ of
   Calcite -> "Calcite (Rings): resonators in just intonation"
   ObsidianKit -> "Obsidian kit (Plaits ×16): a drum kit, sixteen pads struck by note, each its own Obsidian voice"
   ObsidianParts -> "Obsidian parts (Plaits ×8): eight Obsidian sounds in one synth, each played at any pitch; Odonus head n plays part n"
+  Opal -> "Opal (Rings' string synth): a string machine for pads, every note its own voice and envelope; 24 voices"
 
 -- | A kit (geode-web's `obsidian-kit`, 2026-12-12): one module of sixteen
 -- | pads, each its own patch, struck by note (General MIDI's drum keys, as
@@ -87,4 +92,15 @@ isKit = case _ of
 isParts :: Firmware -> Boolean
 isParts = case _ of
   ObsidianParts -> true
+  _ -> false
+
+-- | Whether the firmware gives notes to its voices itself, so reef chooses
+-- | none and the synth is one module: the kit, the parts, and Opal
+-- | (geode-web's `opal`, 2026-12-14: 24 voices, each note its own, with its
+-- | own ADSR).
+ownsVoices :: Firmware -> Boolean
+ownsVoices = case _ of
+  ObsidianKit -> true
+  ObsidianParts -> true
+  Opal -> true
   _ -> false

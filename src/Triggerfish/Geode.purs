@@ -81,7 +81,7 @@ import Effect.Random (random)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
-import Data.Number (abs)
+import Data.Number (abs, infinity)
 import Data.Map (Map)
 import Data.Map as Map
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
@@ -108,7 +108,7 @@ import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Tween as Tween
 import Reef.Voices (Action(..), Voices)
 import Reef.Voices as RV
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, isParts)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, isParts, ownsVoices)
 import Triggerfish.Geode.Mix (Master)
 import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Synth (Synth)
@@ -167,6 +167,8 @@ realise = case _ of
   ObsidianKit -> { lo: 0, hi: 127, setup: [], driven: [] }
   -- a part's pitch is its note's, and nothing else is the host's
   ObsidianParts -> plaits 24 96 []
+  -- Opal plays any note it is given, and keeps its own envelopes
+  Opal -> { lo: 0, hi: 127, setup: [], driven: [] }
   where
   plaits lo hi driven = { lo, hi, setup: [], driven }
   rings pitch strum tonic =
@@ -366,7 +368,10 @@ fresh s rack =
   { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate slots (-1.0), heldUntil: replicate slots 0.0
   , strikes: replicate slots Nothing }
   where
-  slots = if isParts s.firmware then Synth.partCount else s.voices
+  slots
+    | isParts s.firmware = Synth.partCount
+    | ownsVoices s.firmware = opalSlots
+    | otherwise = s.voices
 
 applyPatch :: Synth -> Module -> Effect Unit
 applyPatch s m = for_ (Object.toUnfoldable (Parts.modulePatch s) :: Array (Tuple String Number)) \(Tuple p v) ->
@@ -406,6 +411,7 @@ load ctx s = case s.firmware of
   Galena -> named (Proxy :: Proxy (Named "galena"))
   Calcite -> named (Proxy :: Proxy (Named "calcite"))
   ObsidianKit -> named (Proxy :: Proxy (Named "obsidian-kit"))
+  Opal -> named (Proxy :: Proxy (Named "opal"))
   ObsidianParts -> do
     i <- GA.load distribution ctx (Proxy :: Proxy OP.Param)
     let
@@ -456,6 +462,7 @@ playPart name part n = do
       Ready modules
         | isKit s.firmware -> for_ (Array.head modules) \m -> hit m n
         | isParts s.firmware -> for_ (Array.head modules) \m -> strikePart m l (clamp 1 Synth.partCount part) n
+        | ownsVoices s.firmware -> for_ (Array.head modules) \m -> hold m l n
         | otherwise -> strike modules l n
       _ -> pure unit
 
@@ -485,6 +492,42 @@ strikePart m l part n = do
     , lastPitch = fromMaybe cur.lastPitch (Array.updateAt i pitch cur.lastPitch)
     , heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
   when (Array.any (\p -> Modulation.hasJacks p.mod) l.synth.parts) do
+    Ref.modify_ (Map.update (Just <<< min at) l.synth.name) state.scheduled
+    tick
+
+-- | How many notes an Opal keeps track of, for the nudge: its voices.
+opalSlots :: Int
+opalSlots = 24
+
+-- | A note on a firmware that gives notes to its voices itself (Opal): held
+-- | from its start to its end, no voice chosen here. A pitch struck again
+-- | while it sounds is nudged by a thousandth of a semitone for each copy
+-- | sounding, so an earlier note-off does not end it; the slots remember the
+-- | last notes, the oldest overwritten.
+hold :: Module -> Live -> Note -> Effect Unit
+hold m l n = do
+  ctx <- context
+  Seconds now <- GA.currentTime ctx
+  let
+    r = realise l.synth.firmware
+    at = now + 0.01 + max 0.0 n.delayMs / 1000.0
+    durMs = max 20.0 n.durMs
+    end = at + durMs / 1000.0
+    base = toNumber (clamp r.lo r.hi n.note)
+    copies = Array.length (Array.filter identity (Array.zipWith (\p u -> u > at && p >= base && p < base + 0.5) l.lastPitch l.heldUntil))
+    pitch = base + 0.001 * toNumber copies
+    velocity = toNumber (clamp 0 127 n.velocity) / 127.0
+    -- the slot ending first: free, or the oldest
+    slot = fromMaybe 0 (Array.findIndex (_ == Array.foldl min infinity l.heldUntil) l.heldUntil)
+  m.noteOn pitch velocity (At (Seconds at))
+  m.noteOff pitch (At (Seconds end))
+  draw <- random
+  let struck = { at, strike: { velocity: clamp 1 127 n.velocity, gateMs: durMs, random: 2.0 * draw - 1.0 } }
+  Ref.modify_ (Map.update (\cur -> Just cur
+    { strikes = fromMaybe cur.strikes (Array.updateAt 0 (Just struck) cur.strikes)
+    , lastPitch = fromMaybe cur.lastPitch (Array.updateAt slot pitch cur.lastPitch)
+    , heldUntil = fromMaybe cur.heldUntil (Array.updateAt slot end cur.heldUntil) }) l.synth.name) state.live
+  when (Modulation.hasJacks l.synth.mod) do
     Ref.modify_ (Map.update (Just <<< min at) l.synth.name) state.scheduled
     tick
 

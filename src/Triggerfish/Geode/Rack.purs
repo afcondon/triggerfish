@@ -32,7 +32,7 @@ import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit)
+import Triggerfish.Geode.Firmware (Firmware, allFirmwares, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, ownsVoices)
 import Reef.Balistes.Kit (canonKit, laneNote)
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec, Panels, paramsOf)
 import Triggerfish.Geode.Synth (Synth)
@@ -167,7 +167,7 @@ synthSheet cb panels s =
             ]
             -- a part gives its notes to its voices itself: struck longest
             -- ago takes the next, and a pitch sounding is struck again there
-            <> (if isJust cb.part then []
+            <> (if isJust cb.part || ownsVoices s.firmware then []
                 else
                   [ HH.span [ cls "field" ] [ HH.text "a new note takes" ]
                   , HH.button [ HE.onClick \_ -> cb.onEdit (CycleAssign s.name), HP.title "which free voice a note takes: click for the next" ] [ HH.text (Synth.assignLabel s.assign) ]

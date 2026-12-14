@@ -148,6 +148,15 @@ starters = case _ of
         (lfo 0 WaveSin true 0.125 0.25 # jack "position" (FromLfo 0) 0.4)
     ]
   ObsidianKit -> []
+  -- Opal's own envelope makes the pad; these are registrations and effects
+  -- over it, written from geode-web's INTERFACE.md, not yet heard
+  Opal ->
+    [ preset Opal "strings" [ "registration" /\ 0.5, "attack" /\ 0.55, "sustain" /\ 0.8, "release" /\ 0.65, "fx" /\ 1.0, "fx_amount" /\ 0.5, "width" /\ 0.7 ] Modulation.none
+    , preset Opal "low strings" [ "registration" /\ 0.15, "attack" /\ 0.6, "sustain" /\ 0.85, "release" /\ 0.7, "tone" /\ 0.6, "fx" /\ 1.0, "fx_amount" /\ 0.4, "width" /\ 0.5 ] Modulation.none
+    , preset Opal "choir" [ "registration" /\ 0.45, "attack" /\ 0.65, "sustain" /\ 0.8, "release" /\ 0.7, "fx" /\ 3.0, "fx_amount" /\ 0.5, "width" /\ 0.6 ] Modulation.none
+    , preset Opal "glass organ" [ "registration" /\ 0.85, "attack" /\ 0.3, "sustain" /\ 0.9, "release" /\ 0.5, "fx" /\ 2.0, "fx_amount" /\ 0.4, "width" /\ 0.8 ] Modulation.none
+    , preset Opal "slow swell" [ "registration" /\ 0.5, "attack" /\ 0.8, "sustain" /\ 1.0, "release" /\ 0.8, "detune" /\ 0.4, "fx" /\ 1.0, "fx_amount" /\ 0.7, "width" /\ 0.9 ] (lfo 0 WaveSin false 0.1 0.0 # jack "fx_amount" (FromLfo 0) 0.3)
+    ]
   -- a parts synth's parts take Obsidian's presets
   ObsidianParts -> []
   where
