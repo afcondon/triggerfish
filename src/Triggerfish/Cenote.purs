@@ -35,7 +35,7 @@ import Halogen.Query.Event (eventListener)
 import Halogen.Subscription as HS
 import Reef.Balistes.Pattern as P
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (firmwareLabel, isKit, isParts)
+import Triggerfish.Geode.Firmware (Firmware(..), firmwareLabel, isKit, isParts)
 import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
@@ -132,6 +132,7 @@ data Action
   | Beep String
   | PresetsStored
   | ChoosePreset String String
+  | TweenTo String String
   | SavePreset String
   | SaveAs String
   | TypeName String
@@ -319,17 +320,23 @@ handleAction = case _ of
         }
       handleAction (EditSynth (UseSound name (Presets.presetSound p)))
 
+  -- the sound to tween to, as the preset is now; "" for none
+  TweenTo name pname -> do
+    st <- H.get
+    for_ (findView st name) \s ->
+      handleAction (EditSynth (SetTween name (Presets.lookup s.firmware pname st.presets <#> \p -> { name: p.name, patch: p.patch })))
+
   SavePreset name -> do
     st <- H.get
     for_ (findView st name) \s -> for_ s.preset \pname ->
-      keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
+      keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod, tween: s.tween }
 
   SaveAs name -> do
     st <- H.get
     let pname = Str.trim st.presetName
     for_ (findView st name) \s ->
       when (pname /= "" && isNothing (Presets.lookup s.firmware pname st.presets)) do
-        keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
+        keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod, tween: s.tween }
         H.modify_ _ { presetName = "" }
         handleAction (EditSynth (UseSound name ((Presets.soundOf s) { preset = Just pname })))
 
@@ -556,6 +563,7 @@ chamber st whole =
     [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel whole.firmware) ] ]
     , if parts then partStrip st whole else HH.text ""
     , presetBar st s
+    , if s.firmware == Obsidian then tweenBar st s else HH.text ""
     , if isKit s.firmware then HH.text "" else HH.div [ cls "beepbar" ]
         [ HH.button
             [ cls (if beeping then "beep on" else "beep"), HE.onClick \_ -> Beep s.name
@@ -721,3 +729,22 @@ partStrip st s =
                        , HH.span [ cls "val" ] [ HH.text (maybe "default" (Rack.readout spec) value) ]
                        ] ] )
       ]
+
+-- | An Obsidian sound's tween: the preset it tweens to, and once there is
+-- | one, the `tween` knob (0 this sound, 1 that one) with its jack, so an
+-- | LFO or an envelope can move between them (`Geode.Tween`).
+tweenBar :: forall m. State -> Synth -> H.ComponentHTML Action () m
+tweenBar st s =
+  HH.div [ cls "tween" ]
+    ( [ HH.span [ cls "field" ] [ HH.text "tween to" ]
+      , HH.select [ HE.onValueChange (TweenTo s.name), HP.title "a second sound: the tween knob moves between this one (0) and that (1)" ]
+          ( [ HH.option [ HP.value "", HP.selected (isNothing s.tween) ] [ HH.text "none" ] ]
+            <> (Presets.forFirmware s.firmware st.presets <#> \p ->
+                  HH.option [ HP.value p.name, HP.selected (map _.name s.tween == Just p.name) ] [ HH.text p.name ]) )
+      ]
+      <> case s.tween, Array.find (\p -> p.name == "tween") (GeodePanels.paramsOf Obsidian st.panels) of
+           Just _, Just spec ->
+             [ HH.table [ cls "geode-patch tweenknob" ]
+                 [ Rack.row { onEdit: EditSynth, onClose: Nothing, jacks: true, part: Nothing } s spec ] ]
+           _, _ -> []
+    )

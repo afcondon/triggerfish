@@ -19,6 +19,7 @@ import Triggerfish.Geode.Modulation (Source(..))
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec)
 import Triggerfish.Geode.Parts as Parts
+import Triggerfish.Geode.Tween as Tween
 import Triggerfish.Geode.Presets as Presets
 import Triggerfish.Geode.Rack (SynthEdit(..), applyEdit)
 import Triggerfish.Geode.Synth (newSynth)
@@ -32,7 +33,7 @@ runCenoteTests = do
   log "Cenote: presets and the Twister"
   let
     synth = newSynth "mica" Mica
-    glass = { name: "glass", firmware: Mica, patch: Object.singleton "timbre" 0.8, mod: Modulation.none { jacks = Object.singleton "morph" { source: FromLfo 0, amount: -0.5 } } }
+    glass = { name: "glass", firmware: Mica, patch: Object.singleton "timbre" 0.8, mod: Modulation.none { jacks = Object.singleton "morph" { source: FromLfo 0, amount: -0.5 } }, tween: Nothing }
     lib = Presets.put glass Presets.defaults
     chosen = applyEdit (UseSound "mica" (Presets.presetSound glass)) [ synth { patch = Object.singleton "harmonics" 0.3 } ]
   assert' "a new synth names init, unedited" (synth.preset == Just "init" && not (Presets.edited lib synth))
@@ -88,7 +89,7 @@ runCenoteTests = do
   assert' "adding and removing synths passes through the views"
     (length (throughPart 2 (AddSynth Mica)) == 3 && map _.name (throughPart 2 (RemoveSynth "q")) == [ "obsidian" ])
   let
-    tine = { name: "tine", firmware: Obsidian, patch: Object.fromFoldable [ Tuple "bank" 3.0, Tuple "timbre" 0.4, Tuple "waveform" 1.0 ], mod: Modulation.none }
+    tine = { name: "tine", firmware: Obsidian, patch: Object.fromFoldable [ Tuple "bank" 3.0, Tuple "timbre" 0.4, Tuple "waveform" 1.0 ], mod: Modulation.none, tween: Nothing }
     olib = Presets.put tine Presets.defaults
     chose = Parts.withViews (const 2) (applyEdit (UseSound "q" (Presets.presetSound tine))) [ quartet ]
   assert' "an Obsidian preset chosen on a part is that part's, unedited"
@@ -108,6 +109,29 @@ runCenoteTests = do
     (map (Object.lookup "part2.voices" <<< _.patch) (Parts.withViews (const 2) (applyEdit (SetVoices "q" 7)) [ quartet ]) == [ Just 4.0 ])
   let jackedPart = Parts.withViews (const 4) (applyEdit (SetJack "q" "morph" (Just { source: FromLfo 0, amount: 0.5 }))) [ quartet ]
   assert' "a part's jacks are the module's, under its prefix" (map Parts.moduleJacks jackedPart == [ [ "part4.morph" ] ])
+  -- tweening one Obsidian sound into another
+  log "Cenote: the tween"
+  let
+    a = Object.fromFoldable [ Tuple "bank" 3.0, Tuple "slot" 2.0, Tuple "timbre" 0.2, Tuple "tween" 0.0 ]
+    sameVoice = { name: "b", patch: Object.fromFoldable [ Tuple "bank" 3.0, Tuple "slot" 2.0, Tuple "timbre" 0.8, Tuple "morph" 0.6 ] }
+    otherVoice = sameVoice { patch = Object.insert "bank" 1.0 sameVoice.patch }
+    tweenAt t to = Tween.effective { bank: 0, slot: 0 } (Object.insert "tween" t a) (Just to)
+  assert' "with no target a sound is itself" (Tween.effective { bank: 0, slot: 0 } a Nothing == a)
+  assert' "at 0 the knobs are the sound's own, unset ones at the firmware's"
+    (Object.lookup "timbre" (tweenAt 0.0 sameVoice) == Just 0.2 && Object.lookup "morph" (tweenAt 0.0 sameVoice) == Just 0.0)
+  assert' "at 1 they are the target's" (Object.lookup "timbre" (tweenAt 1.0 sameVoice) == Just 0.8 && Object.lookup "morph" (tweenAt 1.0 sameVoice) == Just 0.6)
+  assert' "half way, half way" (Object.lookup "timbre" (tweenAt 0.5 sameVoice) == Just 0.5)
+  assert' "the same voice at both ends takes no second voice" (Object.lookup "bank_b" (tweenAt 0.5 sameVoice) == Just 0.0)
+  assert' "another voice is the second voice, its bank counted from 1"
+    (Object.lookup "bank_b" (tweenAt 0.5 otherVoice) == Just 2.0 && Object.lookup "slot_b" (tweenAt 0.5 otherVoice) == Just 2.0)
+  assert' "a moving tween moves only the knobs that differ" (Tween.moving a sameVoice == [ "timbre", "morph" ])
+  let
+    tweened = Parts.withViews (const 2) (applyEdit (SetTween "q" (Just otherVoice))) [ quartet ]
+  assert' "a part tweens on its own, its second voice under its prefix"
+    (map (Object.lookup "part2.bank_b" <<< Parts.modulePatch) tweened == [ Just 2.0 ]
+      && map (Object.lookup "part1.bank_b" <<< Parts.modulePatch) tweened == [ Nothing ])
+  assert' "a part whose voice is unset starts from the part's own (part 2: yellow, slot 2)"
+    (Parts.partVoice 2 == { bank: 3, slot: 1 } && Parts.partVoice 6 == { bank: 1, slot: 1 })
   assert' "Odonus head n plays part n + 1; anything else part 1"
     (map Parts.partOfSource [ Just 0, Just 3, Nothing, Just 9 ] == [ 1, 4, 1, 1 ])
   where

@@ -43,28 +43,31 @@ import Foreign.Object as Object
 import Reef.Selene.Model (LfoWave(..))
 import Triggerfish.Geode.Modulation (Modulation, Source(..))
 import Triggerfish.Selene.EnvLibrary as Library
-import Data.Nullable (Nullable, toMaybe)
+import Data.Nullable (Nullable, notNull, null, toMaybe)
+import Triggerfish.Geode.Tween (TweenTo)
 import Effect (Effect)
 import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, isParts)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Synth (Patch, Synth, defaultPatch)
 
-type Preset = { name :: String, firmware :: Firmware, patch :: Patch, mod :: Modulation }
+-- | A preset can name another to tween to (`Geode.Tween`): kept with it, so
+-- | a tweening sound saved is a tweening sound chosen.
+type Preset = { name :: String, firmware :: Firmware, patch :: Patch, mod :: Modulation, tween :: Maybe TweenTo }
 
 -- | What choosing a preset puts into a synth.
-type Sound = { patch :: Patch, mod :: Modulation, preset :: Maybe String }
+type Sound = { patch :: Patch, mod :: Modulation, preset :: Maybe String, tween :: Maybe TweenTo }
 
 soundOf :: Synth -> Sound
-soundOf s = { patch: s.patch, mod: s.mod, preset: s.preset }
+soundOf s = { patch: s.patch, mod: s.mod, preset: s.preset, tween: s.tween }
 
 presetSound :: Preset -> Sound
-presetSound p = { patch: p.patch, mod: p.mod, preset: Just p.name }
+presetSound p = { patch: p.patch, mod: p.mod, preset: Just p.name, tween: p.tween }
 
 -- | Whether a synth's sound has moved from its preset's. A synth whose
 -- | preset is gone (deleted, or never had one) has nothing to compare to.
 edited :: Array Preset -> Synth -> Boolean
 edited lib s = case s.preset >>= \n -> lookup s.firmware n lib of
-  Just p -> p.patch /= s.patch || p.mod /= s.mod
+  Just p -> p.patch /= s.patch || p.mod /= s.mod || p.tween /= s.tween
   Nothing -> false
 
 forFirmware :: Firmware -> Array Preset -> Array Preset
@@ -99,7 +102,7 @@ defaults = Array.filter (not <<< isParts) allFirmwares >>= \f -> [ preset f "ini
 
 -- | A firmware's starting patch with a few params set over it.
 preset :: Firmware -> String -> Array (Tuple String Number) -> Modulation -> Preset
-preset f name extra m = { name, firmware: f, patch: Object.union (Object.fromFoldable extra) (defaultPatch f), mod: m }
+preset f name extra m = { name, firmware: f, patch: Object.union (Object.fromFoldable extra) (defaultPatch f), mod: m, tween: Nothing }
 
 starters :: Firmware -> Array Preset
 starters = case _ of
@@ -163,7 +166,9 @@ ownCount f lib = Array.length (Array.filter (\p -> not (isDefaultName p)) (forFi
 -- The store
 -- ---------------------------------------------------------------------------
 
-type Stored = { name :: String, firmware :: String, patch :: Patch, mod :: Modulation.Stored }
+-- | `tween` is absent on a preset stored before tweening, and on one that
+-- | does not tween.
+type Stored = { name :: String, firmware :: String, patch :: Patch, mod :: Modulation.Stored, tween :: Nullable TweenTo }
 
 -- | The stored presets, or the defaults when none are stored. One that does
 -- | not decode (a firmware this build lacks) is dropped, not the rest.
@@ -173,11 +178,11 @@ load = loadImpl <#> \stored -> case toMaybe stored of
   Just xs -> Array.mapMaybe decode xs
   where
   decode (s :: Stored) = firmwareFromKey s.firmware <#> \firmware ->
-    { name: s.name, firmware, patch: s.patch, mod: Modulation.decode s.mod }
+    { name: s.name, firmware, patch: s.patch, mod: Modulation.decode s.mod, tween: toMaybe s.tween }
 
 save :: Array Preset -> Effect Unit
 save = saveImpl <<< map \p ->
-  ({ name: p.name, firmware: firmwareKey p.firmware, patch: p.patch, mod: Modulation.encode p.mod } :: Stored)
+  ({ name: p.name, firmware: firmwareKey p.firmware, patch: p.patch, mod: Modulation.encode p.mod, tween: maybe null notNull p.tween } :: Stored)
 
 foreign import loadImpl :: Effect (Nullable (Array Stored))
 foreign import saveImpl :: Array Stored -> Effect Unit

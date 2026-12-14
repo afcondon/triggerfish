@@ -151,6 +151,10 @@
     .presets details.defaults[open] { display: inline-flex; }
     .presets details.defaults summary { cursor: pointer; }
     .presets .wipe.armed { background: #b3261e; color: #fff; border-color: #b3261e; }
+    /* an Obsidian sound's tween: the sound it tweens to, and the knob between */
+    .tween { display: flex; align-items: center; gap: 6px; margin: -4px 0 10px; flex-wrap: wrap; }
+    .tween select { font: 12px var(--mono); }
+    .tween table.tweenknob { margin: 0; }
     /* a parts synth: its eight parts, and where the chosen one sits */
     .parts { margin: -4px 0 12px; }
     .partsel { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; }

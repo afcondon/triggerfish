@@ -11,6 +11,7 @@
 -- | a preset is a sound and does not move it.
 module Triggerfish.Geode.Parts
   ( soundParams
+  , partVoice
   , placeParams
   , paramName
   , view
@@ -37,10 +38,22 @@ import Foreign.Object as Object
 import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey, isParts)
 import Triggerfish.Geode.Panels (Panels, paramsOf)
 import Triggerfish.Geode.Synth (Part, Patch, Synth, newPart, partCount)
+import Triggerfish.Geode.Tween as Tween
 
--- | The params of Obsidian's that a part takes: its sound.
+-- | The params of Obsidian's that a part takes: its sound, and how far it
+-- | tweens to another (`Geode.Tween`).
 soundParams :: Array String
-soundParams = [ "bank", "slot", "harmonics", "timbre", "morph", "decay", "fold", "detune" ]
+soundParams = [ "bank", "slot", "harmonics", "timbre", "morph", "decay", "fold", "detune", "tween" ]
+
+-- | What reaches a part in the module: its sound, and the tween's second
+-- | voice, which the tween sets.
+moduleSoundParams :: Array String
+moduleSoundParams = soundParams <> Tween.engineOwned
+
+-- | Where part `n`'s voice starts, as geode-web's parts start: 1 to 4 on the
+-- | yellow bank's slots 1 to 4, 5 to 8 on the red's.
+partVoice :: Int -> Tween.Voice
+partVoice n = { bank: if n <= 4 then 3 else 1, slot: (n - 1) `mod` 4 }
 
 -- | A part's place in the module, which is the synth's: not its sound.
 placeParams :: Array String
@@ -63,6 +76,7 @@ view n s
            , patch = part.patch
            , mod = part.mod
            , preset = part.preset
+           , tween = part.tween
            , voices = partVoices n s
            , parts = []
            }
@@ -74,7 +88,7 @@ unview :: Int -> Synth -> Synth -> Synth
 unview n orig v
   | isParts orig.firmware =
       orig
-        { parts = fromMaybe orig.parts (Array.updateAt (n - 1) ({ patch: v.patch, mod: v.mod, preset: v.preset } :: Part) orig.parts)
+        { parts = fromMaybe orig.parts (Array.updateAt (n - 1) ({ patch: v.patch, mod: v.mod, preset: v.preset, tween: v.tween } :: Part) orig.parts)
         , patch =
             if v.voices == partVoices n orig then orig.patch
             else Object.insert (paramName n "voices") (toNumber (clamp 1 4 v.voices)) orig.patch
@@ -100,6 +114,7 @@ withViews chosen edit xs =
 -- | synth); only `soundParams` reach the module.
 modulePatch :: Synth -> Patch
 modulePatch s
+  | s.firmware == Obsidian = Tween.effective { bank: 0, slot: 0 } s.patch s.tween
   | isParts s.firmware =
       Object.union (Object.fromFoldable (Array.concat (Array.mapWithIndex partSound s.parts)))
         (Object.union s.patch defaultOuts)
@@ -112,7 +127,8 @@ defaultOuts = Object.fromFoldable (Array.range 1 partCount <#> \n -> Tuple (para
 -- | Part `i` (from 0)'s sound, by the module's names.
 partSound :: Int -> Part -> Array (Tuple String Number)
 partSound i part =
-  Array.mapMaybe (\p -> Object.lookup p part.patch <#> \v -> Tuple (paramName (i + 1) p) v) soundParams
+  let sound = Tween.effective (partVoice (i + 1)) part.patch part.tween
+  in Array.mapMaybe (\p -> Object.lookup p sound <#> \v -> Tuple (paramName (i + 1) p) v) moduleSoundParams
 
 -- | Every jacked param, by the module's names.
 moduleJacks :: Synth -> Array String

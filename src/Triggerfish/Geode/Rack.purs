@@ -14,6 +14,7 @@ module Triggerfish.Geode.Rack
   , newSheet
   , control
   , readout
+  , row
   ) where
 
 import Prelude
@@ -39,6 +40,9 @@ import Triggerfish.Geode.Modulation (Jack, Lfo, Modulation)
 import Triggerfish.Geode.Modulation as Modulation
 import Reef.Selene.Model (EnvSlot)
 import Triggerfish.Geode.Synth as Synth
+import Triggerfish.Geode.Tween (TweenTo)
+import Triggerfish.Geode.Tween as Tween
+
 
 data SynthEdit
   = AddSynth Firmware
@@ -54,7 +58,9 @@ data SynthEdit
   | SetLfo String Int Lfo
   | SetEnvelope String Int EnvSlot
   -- a whole sound at once: a preset chosen, or an undo
-  | UseSound String { patch :: Synth.Patch, mod :: Modulation, preset :: Maybe String }
+  | UseSound String { patch :: Synth.Patch, mod :: Modulation, preset :: Maybe String, tween :: Maybe TweenTo }
+  -- the sound to tween to, or none
+  | SetTween String (Maybe TweenTo)
 
 applyEdit :: SynthEdit -> Array Synth -> Array Synth
 applyEdit e xs = case e of
@@ -67,7 +73,8 @@ applyEdit e xs = case e of
   ClearParam n p -> on n \s -> s { patch = Object.delete p s.patch }
   SetJack n p j -> on n \s -> s { mod = s.mod { jacks = maybe (Object.delete p) (Object.insert p) j s.mod.jacks } }
   SetLfo n i l -> on n \s -> s { mod = s.mod { lfos = fromMaybe s.mod.lfos (Array.updateAt i l s.mod.lfos) } }
-  UseSound n snd -> on n _ { patch = snd.patch, mod = snd.mod, preset = snd.preset }
+  UseSound n snd -> on n _ { patch = snd.patch, mod = snd.mod, preset = snd.preset, tween = snd.tween }
+  SetTween n to -> on n _ { tween = to }
   SetEnvelope n i en -> on n \s -> s { mod = s.mod { envelopes = fromMaybe s.mod.envelopes (Array.updateAt i en s.mod.envelopes) } }
   where
   on n f = map (\s -> if s.name == n then f s else s) xs
@@ -143,7 +150,8 @@ kitSheet cb onPad pad panels s =
 synthSheet :: forall w i. Callbacks i -> Panels -> Synth -> HH.HTML w i
 synthSheet cb panels s =
   let
-    owned = Geode.hostOwned s.firmware
+    -- the tween's second voice is the tween's to set (`Geode.Tween`)
+    owned = Geode.hostOwned s.firmware <> Tween.engineOwned
     params = filter (\p -> not (p.name `Array.elem` owned)) (paramsOf s.firmware panels)
     split = partition _.panel params
     mostVoices = if isJust cb.part then 4 else Synth.maxVoices

@@ -7,7 +7,7 @@ export const loadImpl = () => {
     // a synth stored before Cenote has no modulation: say so as null, which
     // PureScript reads as nothing patched
     return Array.isArray(xs) ? xs.map((x) => ({
-      ...x, mod: x.mod ?? null, preset: x.preset ?? null,
+      ...x, mod: x.mod ?? null, preset: x.preset ?? null, tween: x.tween ?? null,
       parts: Array.isArray(x.parts) ? x.parts.map(nullsOf) : [],
     })) : null;
   } catch (_) {
@@ -15,13 +15,14 @@ export const loadImpl = () => {
   }
 };
 
-const nullsOf = (p) => ({ patch: p.patch ?? {}, mod: p.mod ?? null, preset: p.preset ?? null });
+const nullsOf = (p) => ({ patch: p.patch ?? {}, mod: p.mod ?? null, preset: p.preset ?? null, tween: p.tween ?? null });
 
 // a part stores as a synth does: no key for what is unset
-const keysOf = ({ mod, preset, ...rest }) => ({
+const keysOf = ({ mod, preset, tween, ...rest }) => ({
   ...rest,
   ...(mod === null ? {} : { mod }),
   ...(preset === null ? {} : { preset }),
+  ...(tween === null ? {} : { tween }),
 });
 
 export const saveImpl = (xs) => () => {

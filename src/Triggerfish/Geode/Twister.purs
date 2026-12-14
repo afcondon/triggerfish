@@ -96,15 +96,20 @@ type Control =
   }
 
 -- | The knobs a synth puts under the encoders: its continuous params, on
--- | the panel first, less those the host drives, at most sixteen.
+-- | the panel first, less those the host drives, at most sixteen. A sound
+-- | that tweens has its `tween` straight after the panel, where the hand
+-- | finds it.
 knobs :: Panels -> Synth -> Array ParamSpec
 knobs panels s =
   let
     owned = Geode.hostOwned s.firmware
     ps = filter (\p -> p.kind == Knob && not (p.name `Array.elem` owned)) (paramsOf s.firmware panels)
     split = partition _.panel ps
+    tweenFirst = case s.tween of
+      Just _ -> partition (\p -> p.name == "tween") split.no
+      Nothing -> { yes: [], no: split.no }
   in
-    take HT.encodersPerLayer (split.yes <> split.no)
+    take HT.encodersPerLayer (split.yes <> tweenFirst.yes <> tweenFirst.no)
 
 -- | The sixteen encoders for a synth, given each encoder's mode.
 surface :: Panels -> Map Int Mode -> Synth -> Array (Maybe Control)

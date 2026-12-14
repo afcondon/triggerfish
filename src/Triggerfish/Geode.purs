@@ -84,7 +84,7 @@ import Triggerfish.Geode.Panels as GeodePanels
 import Data.Number (abs)
 import Data.Map (Map)
 import Data.Map as Map
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Symbol (class IsSymbol, reflectSymbol)
 import Data.Foldable (traverse_)
 import Data.Traversable (for_, traverse)
@@ -105,6 +105,7 @@ import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
 import Geode.ObsidianParts as OP
 import Triggerfish.Geode.Parts as Parts
+import Triggerfish.Geode.Tween as Tween
 import Reef.Voices (Action(..), Voices)
 import Reef.Voices as RV
 import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, isParts)
@@ -588,31 +589,55 @@ tick = Ref.read state.context >>= traverse_ \ctx -> do
           specs = GeodePanels.paramsOf Obsidian panels
         when (n > 0) do
           Ref.modify_ (Map.insert name (from + toNumber n * step)) state.scheduled
-          for_ (Array.head modules) \m -> for_ (Array.mapWithIndex Tuple l.synth.parts) \(Tuple i part) -> do
-            let
-              jacks = Array.mapMaybe (\(Tuple p j) -> find (\sp -> sp.name == p) specs <#> \sp ->
-                        { param: Parts.paramName (i + 1) p, jack: j, range: { lo: sp.min, hi: sp.max, base: fromMaybe ((sp.min + sp.max) / 2.0) (Object.lookup p part.patch) } })
-                        (Array.filter (\(Tuple p _) -> p `elem` Parts.soundParams) (Object.toUnfoldable part.mod.jacks))
-            for_ jacks \x -> for_ times \t -> do
-              let src = Modulation.sourceAt part.mod { bpm, voice: 0, strike: join (l.strikes !! i) } t x.jack.source
-              m.set x.param (Modulation.jackValue x.range x.jack src) (At (Seconds t))
+          for_ (Array.head modules) \m -> for_ (Array.mapWithIndex Tuple l.synth.parts) \(Tuple i part) ->
+            when (Modulation.hasJacks part.mod) $ for_ times \t ->
+              let
+                sound = { specs, allowed: (_ `elem` Parts.soundParams), patch: part.patch, tween: part.tween, mod: part.mod }
+                srcAt src = Modulation.sourceAt part.mod { bpm, voice: 0, strike: join (l.strikes !! i) } t src
+              in for_ (soundAt sound srcAt) \(Tuple p v) -> m.set (Parts.paramName (i + 1) p) v (At (Seconds t))
       Ready modules | Modulation.hasJacks l.synth.mod -> do
         let
           from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
           n = Int.floor ((now + horizon - from) / step)
           times = map (\k -> from + toNumber k * step) (Array.range 0 (n - 1))
-          specs = GeodePanels.paramsOf l.synth.firmware panels
           owned = hostOwned l.synth.firmware
-          jacks = Array.mapMaybe (\(Tuple p j) -> find (\sp -> sp.name == p) specs <#> \sp ->
-                    { param: p, jack: j, range: { lo: sp.min, hi: sp.max, base: fromMaybe ((sp.min + sp.max) / 2.0) (Object.lookup p l.synth.patch) } })
-                    (Array.filter (\(Tuple p _) -> not (p `elem` owned)) (Object.toUnfoldable l.synth.mod.jacks))
+          sound = { specs: GeodePanels.paramsOf l.synth.firmware panels, allowed: \p -> not (p `elem` owned), patch: l.synth.patch, tween: l.synth.tween, mod: l.synth.mod }
         when (n > 0) do
           Ref.modify_ (Map.insert name (from + toNumber n * step)) state.scheduled
-          for_ (Array.mapWithIndex Tuple modules) \(Tuple i m) ->
-            for_ jacks \x -> for_ times \t -> do
-              let src = Modulation.sourceAt l.synth.mod { bpm, voice: i, strike: join (l.strikes !! i) } t x.jack.source
-              m.set x.param (Modulation.jackValue x.range x.jack src) (At (Seconds t))
+          for_ (Array.mapWithIndex Tuple modules) \(Tuple i m) -> for_ times \t ->
+            let srcAt src = Modulation.sourceAt l.synth.mod { bpm, voice: i, strike: join (l.strikes !! i) } t src
+            in for_ (soundAt sound srcAt) \(Tuple p v) -> m.set p v (At (Seconds t))
       _ -> pure unit
+
+-- | A sound's moving knobs at one instant, given each source's value then:
+-- | every jacked knob at its jack, and, when a jack moves its `tween`, the
+-- | tween itself and every knob that differs between the sound and the one
+-- | it tweens to, at their in-between (`Geode.Tween`). A jacked knob that
+-- | also tweens moves about its in-between value.
+soundAt
+  :: { specs :: Array GeodePanels.ParamSpec, allowed :: String -> Boolean, patch :: Object.Object Number
+     , tween :: Maybe Tween.TweenTo, mod :: Modulation.Modulation }
+  -> (Modulation.Source -> Number)
+  -> Array (Tuple String Number)
+soundAt s srcAt = Array.mapMaybe valueOf params
+  where
+  specOf p = find (\sp -> sp.name == p) s.specs
+  jackOf p = Object.lookup p s.mod.jacks
+  rangeOf sp base = { lo: sp.min, hi: sp.max, base }
+  at sp base = case jackOf sp.name of
+    Just j -> Modulation.jackValue (rangeOf sp base) j (srcAt j.source)
+    Nothing -> base
+  t0 = fromMaybe 0.0 (Object.lookup "tween" s.patch)
+  tw = maybe t0 (\sp -> at sp t0) (specOf "tween")
+  blended = maybe Object.empty (\to -> Tween.blend tw s.patch to.patch) s.tween
+  tweening = case s.tween of
+    Just to | Object.member "tween" s.mod.jacks -> Tween.moving s.patch to
+    _ -> []
+  params = Array.nub (Array.filter s.allowed (Object.keys s.mod.jacks) <> tweening)
+  baseOf sp = case Object.lookup sp.name blended of
+    Just v -> v
+    Nothing -> fromMaybe (if sp.name `elem` Tween.continuous then Tween.knobDefault sp.name else (sp.min + sp.max) / 2.0) (Object.lookup sp.name s.patch)
+  valueOf p = specOf p <#> \sp -> Tuple p (if p == "tween" then tw else at sp (baseOf sp))
 
 foreign import everyImpl :: Int -> Effect Unit -> Effect Unit
 
