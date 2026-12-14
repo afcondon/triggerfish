@@ -5,6 +5,7 @@ module Test.CenoteSpec (runCenoteTests) where
 import Prelude
 
 import Data.Array (catMaybes, length, (!!))
+import Data.Array as Array
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust, isNothing)
 import Data.Tuple (Tuple(..))
@@ -16,6 +17,7 @@ import Triggerfish.Geode.Firmware (Firmware(..), firmwareKey)
 import Triggerfish.Geode.Modulation (Source(..))
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec)
+import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Presets as Presets
 import Triggerfish.Geode.Rack (SynthEdit(..), applyEdit)
 import Triggerfish.Geode.Synth (newSynth)
@@ -67,6 +69,38 @@ runCenoteTests = do
   assert' "an LFO's amount 0 is the top of the ring" (map _.pos (at (Map.singleton 1 Tw.Amount) 1) == Just 64)
   assert' "a push from value goes to amount when patched, source when not"
     (map (map pressMode <<< _.press) (at Map.empty 1) == Just [ Just Tw.Amount ] && map (map pressMode <<< _.press) (at Map.empty 0) == Just [ Just Tw.Choose ])
+
+  -- a parts synth, edited one part at a time through its view
+  log "Cenote: a parts synth's parts"
+  let
+    quartet = newSynth "q" ObsidianParts
+    other = newSynth "obsidian" Obsidian
+    throughPart n e = Parts.withViews (const n) (applyEdit e) [ quartet, other ]
+    partPatch n xs = map _.patch (Array.head xs >>= \q -> q.parts !! (n - 1))
+  assert' "a new parts synth has eight parts, from no preset, as one module" (length quartet.parts == 8 && quartet.voices == 1 && isNothing quartet.preset)
+  assert' "an edit lands in the shown part only"
+    (partPatch 3 (throughPart 3 (SetParam "q" "timbre" 0.7)) == Just (Object.singleton "timbre" 0.7)
+      && partPatch 1 (throughPart 3 (SetParam "q" "timbre" 0.7)) == Just Object.empty
+      && map _.patch (Array.head (throughPart 3 (SetParam "q" "timbre" 0.7))) == Just quartet.patch)
+  assert' "a synth without parts is edited as itself"
+    (map _.patch (throughPart 3 (SetParam "obsidian" "timbre" 0.7)) !! 1 == Just (Object.insert "timbre" 0.7 other.patch))
+  assert' "adding and removing synths passes through the views"
+    (length (throughPart 2 (AddSynth Mica)) == 3 && map _.name (throughPart 2 (RemoveSynth "q")) == [ "obsidian" ])
+  let
+    tine = { name: "tine", firmware: Obsidian, patch: Object.fromFoldable [ Tuple "bank" 3.0, Tuple "timbre" 0.4, Tuple "waveform" 1.0 ], mod: Modulation.none }
+    olib = Presets.put tine Presets.defaults
+    chose = Parts.withViews (const 2) (applyEdit (UseSound "q" (Presets.presetSound tine))) [ quartet ]
+  assert' "an Obsidian preset chosen on a part is that part's, unedited"
+    (map (\q -> map _.preset (q.parts !! 1)) (Array.head chose) == Just (Just (Just "tine"))
+      && map (Presets.edited olib <<< Parts.view 2) chose == [ false ])
+  assert' "the module hears a part's sound under its prefix, and none of Obsidian it lacks"
+    (map (Object.keys <<< Parts.modulePatch) chose == [ [ "part2.bank", "part2.timbre" ] ])
+  assert' "a part's voices are the synth's patch, at most four"
+    (map (Object.lookup "part2.voices" <<< _.patch) (Parts.withViews (const 2) (applyEdit (SetVoices "q" 7)) [ quartet ]) == [ Just 4.0 ])
+  let jackedPart = Parts.withViews (const 4) (applyEdit (SetJack "q" "morph" (Just { source: FromLfo 0, amount: 0.5 }))) [ quartet ]
+  assert' "a part's jacks are the module's, under its prefix" (map Parts.moduleJacks jackedPart == [ [ "part4.morph" ] ])
+  assert' "Odonus head n plays part n + 1; anything else part 1"
+    (map Parts.partOfSource [ Just 0, Just 3, Nothing, Just 9 ] == [ 1, 4, 1, 1 ])
   where
   join = case _ of
     Just (Just x) -> Just x

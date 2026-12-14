@@ -13,6 +13,9 @@
 module Triggerfish.Geode.Synth
   ( Synth
   , Patch
+  , Part
+  , newPart
+  , partCount
   , defaultSynths
   , newSynth
   , defaultPatch
@@ -41,7 +44,7 @@ import Foreign.Object as Object
 import Triggerfish.Geode.Modulation (Modulation)
 import Triggerfish.Geode.Modulation as Modulation
 import Reef.Voices (Assign(..), Instrument, Overflow(..), geodePlaits, geodeRings)
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule, isKit)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareModule, isKit, isParts)
 
 -- | Every param the synth sets, by name.
 type Patch = Object Number
@@ -57,7 +60,25 @@ type Synth =
   , mod :: Modulation
   -- the preset its sound came from (`Geode.Presets`), if any
   , preset :: Maybe String
+  -- a parts synth's eight sounds (`Geode.Parts`); empty for any other
+  , parts :: Array Part
   }
+
+-- | One part of a parts synth: an Obsidian sound, as an Obsidian synth would
+-- | hold it, so Obsidian's presets are a part's presets. Its params are named
+-- | as Obsidian's (`timbre`), and the module's are `part3.timbre`. Where it
+-- | sits in the mix (level, pan, output) and how many voices it takes are the
+-- | synth's own patch, not the sound's.
+type Part = { patch :: Patch, mod :: Modulation, preset :: Maybe String }
+
+-- | geode-web's `obsidian-parts` has eight.
+partCount :: Int
+partCount = 8
+
+-- | A part as first made: the firmware's own sound for it (geode-web starts
+-- | parts 1 to 4 on the yellow bank and 5 to 8 on the red), from no preset.
+newPart :: Part
+newPart = { patch: Object.empty, mod: Modulation.none, preset: Nothing }
 
 minVoices :: Int
 minVoices = 1
@@ -73,7 +94,9 @@ defaultSynths = allFirmwares <#> \f -> newSynth (firmwareKey f) f
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
 newSynth name f =
-  { name, firmware: f, voices: if isKit f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none, preset: Just "init" }
+  { name, firmware: f, voices: if isKit f || isParts f then 1 else 4, assign: RoundRobin, overflow: StealOldest, patch: defaultPatch f, mod: Modulation.none
+  , preset: if isParts f then Nothing else Just "init"
+  , parts: if isParts f then Array.replicate partCount newPart else [] }
 
 -- | A firmware's starting patch: only what differs from the firmware's own
 -- | defaults. Obsidian starts on the yellow bank's Tine (bank 3, slot 3).
@@ -149,7 +172,11 @@ type Stored =
   , mod :: Nullable Modulation.Stored
   -- absent before presets
   , preset :: Nullable String
+  -- absent but on a parts synth
+  , parts :: Array StoredPart
   }
+
+type StoredPart = { patch :: Patch, mod :: Nullable Modulation.Stored, preset :: Nullable String }
 
 -- | The stored synths, or the defaults when none are stored. A stored synth
 -- | that does not decode (a firmware this build lacks) is dropped, not the
@@ -171,7 +198,15 @@ load = map (maybe' defaultSynths (Array.mapMaybe decode) <<< toMaybe) loadImpl
       , patch: s.patch
       , mod: maybe Modulation.none Modulation.decode (toMaybe s.mod)
       , preset: toMaybe s.preset
+      -- a parts synth always has its eight: a short list is filled out
+      , parts:
+          if isParts firmware then
+            let ps = map decodePart s.parts
+            in ps <> Array.replicate (partCount - Array.length ps) newPart
+          else []
       }
+  decodePart (p :: StoredPart) =
+    { patch: p.patch, mod: maybe Modulation.none Modulation.decode (toMaybe p.mod), preset: toMaybe p.preset }
 
 save :: Array Synth -> Effect Unit
 save = saveImpl <<< map \s ->
@@ -180,7 +215,11 @@ save = saveImpl <<< map \s ->
    -- untouched modulation stores as nothing, so a synth Cenote has not
    -- modulated stores as it did before
    , mod: if s.mod == Modulation.none then null else notNull (Modulation.encode s.mod)
-   , preset: maybe null notNull s.preset } :: Stored)
+   , preset: maybe null notNull s.preset
+   , parts: s.parts <#> \p ->
+       { patch: p.patch
+       , mod: if p.mod == Modulation.none then null else notNull (Modulation.encode p.mod)
+       , preset: maybe null notNull p.preset } } :: Stored)
 
 foreign import loadImpl :: Effect (Nullable (Array Stored))
 foreign import saveImpl :: Array Stored -> Effect Unit

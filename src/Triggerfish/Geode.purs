@@ -62,6 +62,7 @@ module Triggerfish.Geode
   ( module Triggerfish.Geode.Firmware
   , Note
   , play
+  , playPart
   , silence
   , warm
   , refresh
@@ -102,9 +103,11 @@ import Geode.Calcite as Calcite
 import Geode.Galena as Galena
 import Geode.Mica as Mica
 import Geode.Obsidian as Obsidian
+import Geode.ObsidianParts as OP
+import Triggerfish.Geode.Parts as Parts
 import Reef.Voices (Action(..), Voices)
 import Reef.Voices as RV
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, firmwareLabel, firmwareModule, firmwareSummary, isKit, isParts)
 import Triggerfish.Geode.Mix (Master)
 import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Synth (Synth)
@@ -128,11 +131,14 @@ instance IsSymbol f => Panel (Named f) where
   paramName (Named name) = name
 
 -- | A loaded module, whatever its firmware: what can be done to it. Pitches
--- | are MIDI notes; velocity is 0 to 1.
+-- | are MIDI notes; velocity is 0 to 1. A note to a part (from 1) goes to
+-- | that part on a parts module; any other module ignores the part.
 type Module =
   { set :: String -> Number -> At -> Effect Unit
   , noteOn :: Number -> Number -> At -> Effect Unit
   , noteOff :: Number -> At -> Effect Unit
+  , noteOnPart :: Int -> Number -> Number -> At -> Effect Unit
+  , noteOffPart :: Int -> Number -> At -> Effect Unit
   }
 
 -- | How a firmware is played: the MIDI range its notes are held to, the
@@ -157,6 +163,8 @@ realise = case _ of
   Calcite -> rings (GA.paramName Calcite.VOct) (GA.paramName Calcite.StrumPatched) (GA.paramName Calcite.Tonic)
   -- a kit's note is which pads it strikes: any MIDI note, set nothing
   ObsidianKit -> { lo: 0, hi: 127, setup: [], driven: [] }
+  -- a part's pitch is its note's, and nothing else is the host's
+  ObsidianParts -> plaits 24 96 []
   where
   plaits lo hi driven = { lo, hi, setup: [], driven }
   rings pitch strum tonic =
@@ -181,8 +189,8 @@ data Rack
   | Ready (Array Module)
 
 -- | A synth as it sounds: its rack, reef's allocator state, and for each
--- | module the pitch of its last note and when that note's note-off lands
--- | (AudioContext seconds).
+-- | module (each part, on a parts synth) the pitch of its last note and when
+-- | that note's note-off lands (AudioContext seconds).
 type Live =
   { synth :: Synth
   , rack :: Rack
@@ -328,9 +336,9 @@ refresh = do
         | s.firmware /= l.synth.firmware -> retire name l
         -- a param taken out of the patch goes back to the firmware's own
         -- value, which only a fresh load knows
-        | Array.any (\k -> not (Object.member k s.patch)) (Object.keys l.synth.patch) -> retire name l
+        | Array.any (\k -> not (Object.member k (Parts.modulePatch s))) (Object.keys (Parts.modulePatch l.synth)) -> retire name l
         -- so does a jack taken out: its knob goes back to where it is set
-        | Array.any (\k -> not (Object.member k s.mod.jacks)) (Object.keys l.synth.mod.jacks) -> retire name l
+        | Array.any (\k -> not (k `elem` Parts.moduleJacks s)) (Parts.moduleJacks l.synth) -> retire name l
         | otherwise -> case l.rack of
             Ready modules
               | Array.length modules < s.voices -> retire name l
@@ -353,11 +361,13 @@ retire name l = do
 
 fresh :: Synth -> Rack -> Live
 fresh s rack =
-  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate s.voices (-1.0), heldUntil: replicate s.voices 0.0
-  , strikes: replicate s.voices Nothing }
+  { synth: s, rack, voices: RV.empty (Synth.instrumentOf s), lastPitch: replicate slots (-1.0), heldUntil: replicate slots 0.0
+  , strikes: replicate slots Nothing }
+  where
+  slots = if isParts s.firmware then Synth.partCount else s.voices
 
 applyPatch :: Synth -> Module -> Effect Unit
-applyPatch s m = for_ (Object.toUnfoldable s.patch :: Array (Tuple String Number)) \(Tuple p v) ->
+applyPatch s m = for_ (Object.toUnfoldable (Parts.modulePatch s) :: Array (Tuple String Number)) \(Tuple p v) ->
   unless (p `elem` hostOwned s.firmware) (m.set p v Now)
 
 -- | Start loading a synth now, so the first note it is asked for already
@@ -394,13 +404,28 @@ load ctx s = case s.firmware of
   Galena -> named (Proxy :: Proxy (Named "galena"))
   Calcite -> named (Proxy :: Proxy (Named "calcite"))
   ObsidianKit -> named (Proxy :: Proxy (Named "obsidian-kit"))
+  ObsidianParts -> do
+    i <- GA.load distribution ctx (Proxy :: Proxy OP.Param)
+    let
+      onPart n f = for_ (OP.part n) f
+      m = { set: \name v at -> for_ (partsParam name) \p -> GA.set i p v at
+          , noteOn: \pitch v at -> GA.noteOn i pitch (GA.Velocity v) at
+          , noteOff: \pitch at -> GA.noteOff i pitch at
+          , noteOnPart: \n pitch v at -> onPart n \pt -> OP.noteOnPart i pt pitch (GA.Velocity v) at
+          , noteOffPart: \n pitch at -> onPart n \pt -> OP.noteOffPart i pt pitch at }
+    ready i m
   where
   named :: forall f. IsSymbol f => Proxy (Named f) -> Aff Module
   named p = do
     i <- GA.load distribution ctx p
     let m = { set: \name v at -> GA.set i (Named name :: Named f) v at
             , noteOn: \pitch v at -> GA.noteOn i pitch (GA.Velocity v) at
-            , noteOff: \pitch at -> GA.noteOff i pitch at }
+            , noteOff: \pitch at -> GA.noteOff i pitch at
+            , noteOnPart: \_ pitch v at -> GA.noteOn i pitch (GA.Velocity v) at
+            , noteOffPart: \_ pitch at -> GA.noteOff i pitch at }
+    ready i m
+  ready :: forall p. GA.Instrument p -> Module -> Aff Module
+  ready i m = do
     liftEffect do
       for_ (realise s.firmware).setup \(Tuple param v) -> m.set param v Now
       applyPatch s m
@@ -411,17 +436,53 @@ load ctx s = case s.firmware of
     pure m
 
 -- | Play one note on a synth, at `delayMs` from now, for `durMs`. An unknown
--- | synth (a route to one since deleted) plays nothing.
+-- | synth (a route to one since deleted) plays nothing. On a parts synth it
+-- | plays part 1.
 play :: String -> Note -> Effect Unit
-play name n = do
+play name = playPart name 1
+
+-- | Play one note on a part of a synth (from 1). A synth without parts plays
+-- | it as `play` does.
+playPart :: String -> Int -> Note -> Effect Unit
+playPart name part n = do
   xs <- synths
   for_ (Synth.find name xs) \s -> Ref.read state.live >>= \live -> case Map.lookup name live of
     Nothing -> ensure s
     Just l -> case l.rack of
       Ready modules
         | isKit s.firmware -> for_ (Array.head modules) \m -> hit m n
+        | isParts s.firmware -> for_ (Array.head modules) \m -> strikePart m l (clamp 1 Synth.partCount part) n
         | otherwise -> strike modules l n
       _ -> pure unit
+
+-- | A part's note: no voice is chosen here (the part allocates its own), but
+-- | the part keeps its last pitch and note-off as a module does, so a pitch
+-- | struck again while sounding is nudged, and its envelopes follow it.
+strikePart :: Module -> Live -> Int -> Note -> Effect Unit
+strikePart m l part n = do
+  ctx <- context
+  Seconds now <- GA.currentTime ctx
+  let
+    i = part - 1
+    r = realise l.synth.firmware
+    at = now + 0.01 + max 0.0 n.delayMs / 1000.0
+    durMs = max 20.0 n.durMs
+    end = at + durMs / 1000.0
+    base = toNumber (clamp r.lo r.hi n.note)
+    sounding = fromMaybe 0.0 (l.heldUntil !! i) > at
+    pitch = if sounding && (l.lastPitch !! i) == Just base then base + 0.001 else base
+    velocity = toNumber (clamp 0 127 n.velocity) / 127.0
+  m.noteOnPart part pitch velocity (At (Seconds at))
+  m.noteOffPart part pitch (At (Seconds end))
+  draw <- random
+  let struck = { at, strike: { velocity: clamp 1 127 n.velocity, gateMs: durMs, random: 2.0 * draw - 1.0 } }
+  Ref.modify_ (Map.update (\cur -> Just cur
+    { strikes = fromMaybe cur.strikes (Array.updateAt i (Just struck) cur.strikes)
+    , lastPitch = fromMaybe cur.lastPitch (Array.updateAt i pitch cur.lastPitch)
+    , heldUntil = fromMaybe cur.heldUntil (Array.updateAt i end cur.heldUntil) }) l.synth.name) state.live
+  when (Array.any (\p -> Modulation.hasJacks p.mod) l.synth.parts) do
+    Ref.modify_ (Map.update (Just <<< min at) l.synth.name) state.scheduled
+    tick
 
 -- | A kit's note: its pads with that key struck, at the note's time. No
 -- | voice is chosen and no note-off sent (the kit ignores them), and the
@@ -517,6 +578,22 @@ tick = Ref.read state.context >>= traverse_ \ctx -> do
   sched <- Ref.read state.scheduled
   for_ (Map.toUnfoldable live :: Array (Tuple String Live)) \(Tuple name l) ->
     case l.rack of
+      Ready modules | isParts l.synth.firmware, Array.any (\p -> Modulation.hasJacks p.mod) l.synth.parts -> do
+        let
+          from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
+          n = Int.floor ((now + horizon - from) / step)
+          times = map (\k -> from + toNumber k * step) (Array.range 0 (n - 1))
+          specs = GeodePanels.paramsOf Obsidian panels
+        when (n > 0) do
+          Ref.modify_ (Map.insert name (from + toNumber n * step)) state.scheduled
+          for_ (Array.head modules) \m -> for_ (Array.mapWithIndex Tuple l.synth.parts) \(Tuple i part) -> do
+            let
+              jacks = Array.mapMaybe (\(Tuple p j) -> find (\sp -> sp.name == p) specs <#> \sp ->
+                        { param: Parts.paramName (i + 1) p, jack: j, range: { lo: sp.min, hi: sp.max, base: fromMaybe ((sp.min + sp.max) / 2.0) (Object.lookup p part.patch) } })
+                        (Array.filter (\(Tuple p _) -> p `elem` Parts.soundParams) (Object.toUnfoldable part.mod.jacks))
+            for_ jacks \x -> for_ times \t -> do
+              let src = Modulation.sourceAt part.mod { bpm, voice: 0, strike: join (l.strikes !! i) } t x.jack.source
+              m.set x.param (Modulation.jackValue x.range x.jack src) (At (Seconds t))
       Ready modules | Modulation.hasJacks l.synth.mod -> do
         let
           from = max (now + step) (fromMaybe 0.0 (Map.lookup name sched))
@@ -547,5 +624,22 @@ silence = do
 
 close :: Live -> Effect Unit
 close l = case l.rack of
-  Ready modules -> for_ (Array.zip modules l.lastPitch) \(Tuple m p) -> m.noteOff p Now
+  Ready modules
+    | isParts l.synth.firmware -> for_ (Array.head modules) \m ->
+        for_ (Array.mapWithIndex Tuple l.lastPitch) \(Tuple i p) -> m.noteOffPart (i + 1) p Now
+    | otherwise -> for_ (Array.zip modules l.lastPitch) \(Tuple m p) -> m.noteOff p Now
   _ -> pure unit
+
+-- | A parts module's param by its name (`part3.timbre`, `gain`), as
+-- | geode-audio types it; a name it does not have is nothing.
+partsParam :: String -> Maybe OP.Param
+partsParam name = Map.lookup name partsParams
+
+partsParams :: Map String OP.Param
+partsParams = Map.fromFoldable (map (\p -> Tuple (GA.paramName p) p) (Array.cons OP.Gain perPart))
+  where
+  perPart = do
+    n <- Array.range 1 Synth.partCount
+    pt <- Array.fromFoldable (OP.part n)
+    pp <- [ OP.Bank, OP.Slot, OP.Harmonics, OP.Timbre, OP.Morph, OP.Decay, OP.Fold, OP.Detune, OP.Level, OP.Pan, OP.Voices, OP.Out ]
+    pure (OP.PartParam pt pp)

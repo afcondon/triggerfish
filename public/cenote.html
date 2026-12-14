@@ -151,6 +151,17 @@
     .presets details.defaults[open] { display: inline-flex; }
     .presets details.defaults summary { cursor: pointer; }
     .presets .wipe.armed { background: #b3261e; color: #fff; border-color: #b3261e; }
+    /* a parts synth: its eight parts, and where the chosen one sits */
+    .parts { margin: -4px 0 12px; }
+    .partsel { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; }
+    .partsel button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 64px; border: 1px solid var(--rule); background: var(--plate); padding: 4px 8px; cursor: pointer; text-align: left; }
+    .partsel button b { font: 700 13px var(--display); }
+    .partsel button .pname { font: 10px var(--mono); color: var(--muted); max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .partsel button.on { background: var(--ink); color: var(--plate); border-color: var(--ink); }
+    .partsel button.on .pname { color: var(--plate); }
+    .partplace { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; align-items: center; }
+    .partplace label { display: inline-flex; align-items: center; gap: 6px; }
+    .partplace .val { font: 11px var(--mono); color: var(--muted); min-width: 44px; }
   </style>
 </head>
 <body>

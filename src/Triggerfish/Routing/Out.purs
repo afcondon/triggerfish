@@ -59,6 +59,7 @@ import Reef.Rample as Rample
 import Reef.Routing as RR
 import Simple.JSON (writeJSON)
 import Triggerfish.Geode as Geode
+import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Routing.Model (Destination(..), InstrumentId(..), Leg, Source(..), Table, Wire, cardLegs, carriesLine, es9JackBus, isInterface, legWire, liveLegsFor, polyJacks)
 
 -- | Every MIDI output port, by name. Built once when MIDI access arrives.
@@ -184,10 +185,14 @@ playGeodeAt tbl src ev = do
   one now leg = case leg.dest of
     DGeode d -> do
       let note = if leg.note >= 0 then leg.note else ev.note
-      Geode.play d.synth
+      -- on a parts synth, Odonus's head n plays part n + 1
+      Geode.playPart d.synth (Parts.partOfSource headOf)
         { note, velocity: ev.velocity, delayMs: ev.atMs + leg.offsetMs - now, durMs: ev.durMs }
       pure 1
     _ -> pure 0
+  headOf = case src of
+    SOdonusHead h -> Just h
+    _ -> Nothing
 
 -- | The drum lanes as `Reef.Routing` carries them, for the rig and for the
 -- | browser's own drum emit alike: every live leg that is a MIDI wire on a port

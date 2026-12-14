@@ -84,7 +84,9 @@ newName f xs = fromMaybe base (find free ([ base ] <> map (\i -> base <> "-" <> 
 -- | `onClose` is the sheet's "done", where it opens over something (the
 -- | routing grid); Cenote's chambers have nothing to close.
 -- | `jacks`: draw a jack beside each knob (Cenote), or not (the routing grid).
-type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: Maybe i, jacks :: Boolean }
+-- | `part`: the sheet is one part of a parts synth (Cenote's view of it,
+-- | `Geode.Parts`), which allocates its own voices, at most four.
+type Callbacks i = { onEdit :: SynthEdit -> i, onClose :: Maybe i, jacks :: Boolean, part :: Maybe Int }
 
 -- | The head of a sheet: whose it is, and, over the routing grid, a way into
 -- | its chamber in Cenote and the "done" that closes it.
@@ -144,21 +146,28 @@ synthSheet cb panels s =
     owned = Geode.hostOwned s.firmware
     params = filter (\p -> not (p.name `Array.elem` owned)) (paramsOf s.firmware panels)
     split = partition _.panel params
+    mostVoices = if isJust cb.part then 4 else Synth.maxVoices
   in
     HH.div [ cls "matrix-sheet geode-sheet" ]
-      [ head cb (Just s.name) (s.name <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
+      [ head cb (Just s.name) (s.name <> maybe "" (\n -> " · part " <> show n) cb.part <> " · " <> firmwareLabel s.firmware <> " (" <> firmwareModule s.firmware <> ")")
       , HH.p [ cls "matrix-hint" ] [ HH.text (firmwareSummary s.firmware) ]
       , HH.div [ cls "geode-pool" ]
-          [ HH.span [ cls "field" ] [ HH.text "voices" ]
-          , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices - 1)), HP.disabled (s.voices <= Synth.minVoices) ] [ HH.text "−" ]
-          , HH.span [ cls "val" ] [ HH.text (show s.voices) ]
-          , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices + 1)), HP.disabled (s.voices >= Synth.maxVoices) ] [ HH.text "+" ]
-          , HH.span [ cls "field" ] [ HH.text "a new note takes" ]
-          , HH.button [ HE.onClick \_ -> cb.onEdit (CycleAssign s.name), HP.title "which free voice a note takes: click for the next" ] [ HH.text (Synth.assignLabel s.assign) ]
-          , HH.span [ cls "field" ] [ HH.text "when all are busy" ]
-          , HH.button [ HE.onClick \_ -> cb.onEdit (CycleOverflow s.name), HP.title "what happens when every voice is sounding: click for the next" ] [ HH.text (Synth.overflowLabel s.overflow) ]
-          , HH.button [ cls "remove", HE.onClick \_ -> cb.onEdit (RemoveSynth s.name), HP.title "remove this synth: routes to it stay, shown as missing, until you remove them" ] [ HH.text "remove synth" ]
-          ]
+          ( [ HH.span [ cls "field" ] [ HH.text "voices" ]
+            , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices - 1)), HP.disabled (s.voices <= Synth.minVoices) ] [ HH.text "−" ]
+            , HH.span [ cls "val" ] [ HH.text (show s.voices) ]
+            , HH.button [ HE.onClick \_ -> cb.onEdit (SetVoices s.name (s.voices + 1)), HP.disabled (s.voices >= mostVoices) ] [ HH.text "+" ]
+            ]
+            -- a part gives its notes to its voices itself: struck longest
+            -- ago takes the next, and a pitch sounding is struck again there
+            <> (if isJust cb.part then []
+                else
+                  [ HH.span [ cls "field" ] [ HH.text "a new note takes" ]
+                  , HH.button [ HE.onClick \_ -> cb.onEdit (CycleAssign s.name), HP.title "which free voice a note takes: click for the next" ] [ HH.text (Synth.assignLabel s.assign) ]
+                  , HH.span [ cls "field" ] [ HH.text "when all are busy" ]
+                  , HH.button [ HE.onClick \_ -> cb.onEdit (CycleOverflow s.name), HP.title "what happens when every voice is sounding: click for the next" ] [ HH.text (Synth.overflowLabel s.overflow) ]
+                  ])
+            <> [ HH.button [ cls "remove", HE.onClick \_ -> cb.onEdit (RemoveSynth s.name), HP.title "remove this synth: routes to it stay, shown as missing, until you remove them" ] [ HH.text "remove synth" ] ]
+          )
       , if null params then HH.p [ cls "matrix-hint" ] [ HH.text "This firmware's params come from /geode/firmwares.js, which this page could not read." ]
         else HH.table [ cls "geode-patch" ] (map (row cb s) split.yes)
       , if null split.no then HH.text ""

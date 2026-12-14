@@ -35,7 +35,8 @@ import Halogen.Query.Event (eventListener)
 import Halogen.Subscription as HS
 import Reef.Balistes.Pattern as P
 import Triggerfish.Geode as Geode
-import Triggerfish.Geode.Firmware (firmwareLabel, isKit)
+import Triggerfish.Geode.Firmware (firmwareLabel, isKit, isParts)
+import Triggerfish.Geode.Parts as Parts
 import Triggerfish.Geode.Panels (Panels)
 import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack (SynthEdit(..))
@@ -77,8 +78,10 @@ type State =
   , table :: RM.Table
   -- the chamber the keyboard plays, and the one last jumped to
   , current :: Maybe String
-  -- a kit's chosen pad, by kit
+  -- a kit's chosen pad, by kit; and a parts synth's chosen part, whose
+  -- sound the chamber shows (`Geode.Parts.view`)
   , pads :: Object.Object Int
+  , parts :: Object.Object Int
   -- how long a note from the keyboard holds, ms; and its octave
   , gateMs :: Number
   , octave :: Int
@@ -92,7 +95,7 @@ type State =
   -- chosen preset replaced, to take it back
   , presets :: Array Presets.Preset
   , presetName :: String
-  , undo :: Maybe { synth :: String, sound :: Presets.Sound }
+  , undo :: Maybe { synth :: String, part :: Int, sound :: Presets.Sound }
   -- the chamber whose "delete my presets" has been pressed once, waiting
   -- for the second press that does it
   , wiping :: Maybe String
@@ -118,7 +121,10 @@ data Action
   | Jump String
   | Focus String
   | EditSynth SynthEdit
+  -- an edit to the synth itself, not to its shown part: a part's place
+  | EditWhole SynthEdit
   | ChoosePad String Int
+  | ChoosePart String Int
   | Route RM.Source String Boolean
   | Play String Int
   | SetGate Number
@@ -139,7 +145,7 @@ data Action
 
 component :: forall q i o m. MonadAff m => H.Component q i o m
 component = H.mkComponent
-  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0, presets: [], presetName: "", undo: Nothing, wiping: Nothing
+  { initialState: \_ -> { tab: Synths, synths: [], panels: Object.empty, table: [], current: Nothing, pads: Object.empty, parts: Object.empty, gateMs: 400.0, octave: 4, beeping: Nothing, beepRun: 0, bpm: 120.0, presets: [], presetName: "", undo: Nothing, wiping: Nothing
                   , twister: { out: Nothing, synth: Nothing, modes: Map.empty, heard: Map.empty, lit: Map.empty } }
   , render
   , eval: H.mkEval H.defaultEval { handleAction = handleAction, initialize = Just Init }
@@ -219,19 +225,26 @@ handleAction = case _ of
       H.modify_ _ { current = Just name }
       liftEffect (Geode.warm name)
 
+  -- through the views: on a parts synth the edit lands in its shown part
   EditSynth e -> do
     st <- H.get
-    let synths = Rack.applyEdit e st.synths
-    liftEffect do
-      Synth.save synths
-      Geode.refresh
-    H.modify_ _ { synths = synths }
+    keepSynths (Parts.withViews (partOf st) (Rack.applyEdit e) st.synths)
     case e of
       AddSynth f -> do
         let name = Rack.newName f st.synths
         H.modify_ _ { tab = if isKit f then Kits else Synths }
         handleAction (Jump name)
       _ -> pure unit
+
+  EditWhole e -> do
+    st <- H.get
+    keepSynths (Rack.applyEdit e st.synths)
+
+  -- a part chosen is a part shown, and the Twister's encoders start again
+  -- on its values
+  ChoosePart name n -> do
+    H.modify_ \st -> st { parts = Object.insert name n st.parts, wiping = Nothing }
+    handleAction (Focus name)
 
   -- a pad chosen is a pad heard, as on a drum machine: on its own key
   ChoosePad kit n -> do
@@ -256,7 +269,7 @@ handleAction = case _ of
   Play name note -> do
     st <- H.get
     handleAction (Focus name)
-    liftEffect (Geode.play name { note, velocity: 100, delayMs: 0.0, durMs: st.gateMs })
+    liftEffect (Geode.playPart name (partOf st name) { note, velocity: 100, delayMs: 0.0, durMs: st.gateMs })
 
   -- Beep: the keyboard's C, on the beat, until pressed again (or another
   -- chamber's is). A note longer than a beat waits for as many beats as it
@@ -299,22 +312,22 @@ handleAction = case _ of
   -- for Undo. The Twister's encoders start again on their values.
   ChoosePreset name pname -> do
     st <- H.get
-    for_ (Synth.find name st.synths) \s -> for_ (Presets.lookup s.firmware pname st.presets) \p -> do
+    for_ (findView st name) \s -> for_ (Presets.lookup s.firmware pname st.presets) \p -> do
       H.modify_ \x -> x
-        { undo = Just { synth: name, sound: Presets.soundOf s }
+        { undo = Just { synth: name, part: partOf st name, sound: Presets.soundOf s }
         , twister = if x.twister.synth == Just name then x.twister { modes = Map.empty, heard = Map.empty } else x.twister
         }
       handleAction (EditSynth (UseSound name (Presets.presetSound p)))
 
   SavePreset name -> do
     st <- H.get
-    for_ (Synth.find name st.synths) \s -> for_ s.preset \pname ->
+    for_ (findView st name) \s -> for_ s.preset \pname ->
       keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
 
   SaveAs name -> do
     st <- H.get
     let pname = Str.trim st.presetName
-    for_ (Synth.find name st.synths) \s ->
+    for_ (findView st name) \s ->
       when (pname /= "" && isNothing (Presets.lookup s.firmware pname st.presets)) do
         keepPreset { name: pname, firmware: s.firmware, patch: s.patch, mod: s.mod }
         H.modify_ _ { presetName = "" }
@@ -324,21 +337,22 @@ handleAction = case _ of
 
   RestoreDefaults name -> do
     st <- H.get
-    for_ (Synth.find name st.synths) \s -> replaceLibrary (Presets.restoreDefaults s.firmware st.presets)
+    for_ (findView st name) \s -> replaceLibrary (Presets.restoreDefaults s.firmware st.presets)
 
   -- pressed once it asks, naming how many it will delete; pressed again it
   -- deletes them
   Wipe name -> do
     st <- H.get
     if st.wiping /= Just name then H.modify_ _ { wiping = Just name }
-    else for_ (Synth.find name st.synths) \s -> do
+    else for_ (findView st name) \s -> do
       H.modify_ _ { wiping = Nothing }
       replaceLibrary (Presets.wipe s.firmware st.presets)
 
   Undo -> do
     st <- H.get
     for_ st.undo \u -> do
-      H.modify_ _ { undo = Nothing }
+      -- back to the part the preset was chosen on (any other synth ignores it)
+      H.modify_ \x -> x { undo = Nothing, parts = Object.insert u.synth u.part x.parts }
       handleAction (EditSynth (UseSound u.synth u.sound))
 
   SetGate ms -> H.modify_ _ { gateMs = ms }
@@ -359,6 +373,13 @@ handleAction = case _ of
       k -> for_ st.current \name -> for_ (findIndex (_ == k) pianoKeys) \i ->
         handleAction (Play name (keyNote st name i))
 
+keepSynths :: forall o m. MonadAff m => Array Synth -> H.HalogenM State Action () o m Unit
+keepSynths synths = do
+  liftEffect do
+    Synth.save synths
+    Geode.refresh
+  H.modify_ _ { synths = synths }
+
 replaceLibrary :: forall o m. MonadAff m => Array Presets.Preset -> H.HalogenM State Action () o m Unit
 replaceLibrary lib = do
   liftEffect (Presets.save lib)
@@ -375,11 +396,32 @@ keepPreset p = do
 -- | for a kit.
 twisterControls :: State -> Array (Maybe Tw.Control)
 twisterControls st = case twisterSynth st of
-  Just s -> Tw.surface st.panels st.twister.modes s
+  Just s -> Tw.surface (panelsFor st s.name) st.twister.modes s
   Nothing -> []
 
+-- | The current chamber's synth as its chamber shows it: a parts synth's
+-- | chosen part.
 twisterSynth :: State -> Maybe Synth
-twisterSynth st = st.current >>= \name -> Array.find (\s -> s.name == name && not (isKit s.firmware)) st.synths
+twisterSynth st = st.current >>= \name -> Array.find (\s -> s.name == name && not (isKit s.firmware)) st.synths <#> \s -> Parts.view (partOf st name) s
+
+-- | What the Twister is showing, part and all: another part is another page.
+twisterKey :: State -> Maybe String
+twisterKey st = twisterSynth st <#> \s -> s.name <> (if isPartsSynth st s.name then "#" <> show (partOf st s.name) else "")
+
+-- | A parts synth's chosen part, from 1.
+partOf :: State -> String -> Int
+partOf st name = fromMaybe 1 (Object.lookup name st.parts)
+
+-- | A synth as its chamber shows it: a parts synth as its chosen part.
+findView :: State -> String -> Maybe Synth
+findView st name = Parts.view (partOf st name) <$> Synth.find name st.synths
+
+isPartsSynth :: State -> String -> Boolean
+isPartsSynth st name = maybe false (isParts <<< _.firmware) (Synth.find name st.synths)
+
+-- | The params a chamber draws: a part's are the Obsidian knobs a part takes.
+panelsFor :: State -> String -> Panels
+panelsFor st name = if isPartsSynth st name then Parts.partPanels st.panels else st.panels
 
 twisterAct :: forall o m. MonadAff m => Tw.Act -> H.HalogenM State Action () o m Unit
 twisterAct = case _ of
@@ -392,7 +434,7 @@ twisterAct = case _ of
 paintTwister :: forall o m. MonadAff m => H.HalogenM State Action () o m Unit
 paintTwister = do
   st0 <- H.get
-  let shown = map _.name (twisterSynth st0)
+  let shown = twisterKey st0
   when (shown /= st0.twister.synth) $
     H.modify_ \s -> s { twister = s.twister { synth = shown, modes = Map.empty, heard = Map.empty } }
   st <- H.get
@@ -418,7 +460,7 @@ beepLoop name run = do
     let
       beatMs = 60000.0 / st.bpm
       beats = max 1.0 (Number.ceil ((st.gateMs + 100.0) / beatMs))
-    liftEffect (Geode.play name { note: 12 * (st.octave + 1), velocity: 100, delayMs: 0.0, durMs: st.gateMs })
+    liftEffect (Geode.playPart name (partOf st name) { note: 12 * (st.octave + 1), velocity: 100, delayMs: 0.0, durMs: st.gateMs })
     liftAff (delay (Milliseconds (beats * beatMs)))
     beepLoop name run
 
@@ -485,7 +527,7 @@ render st =
         ( map (chamber st) (onTab st)
           <> [ HH.section [ cls "chamber new", HP.id (chamberId "+") ]
                  [ HH.h2 [ cls "name" ] [ HH.text "+ synth" ]
-                 , Rack.newSheet { onEdit: EditSynth, onClose: Nothing, jacks: false } st.synths ] ] )
+                 , Rack.newSheet { onEdit: EditSynth, onClose: Nothing, jacks: false, part: Nothing } st.synths ] ] )
     ]
   where
   tabButton t label =
@@ -498,14 +540,21 @@ gateText :: Number -> String
 gateText ms = if ms >= 1000.0 then show (ms / 1000.0) <> " s" else show (round ms) <> " ms"
 
 chamber :: forall m. State -> Synth -> H.ComponentHTML Action () m
-chamber st s =
-  let beeping = st.beeping == Just s.name in
+chamber st whole =
+  let
+    beeping = st.beeping == Just whole.name
+    parts = isParts whole.firmware
+    -- what the chamber edits: the synth, or a parts synth's chosen part
+    s = Parts.view (partOf st whole.name) whole
+    panels = panelsFor st whole.name
+  in
   HH.section
     [ cls ("chamber" <> (if st.current == Just s.name then " current" else ""))
     , HP.id (chamberId s.name)
     , HE.onMouseDown \_ -> Focus s.name
     ]
-    [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel s.firmware) ] ]
+    [ HH.h2 [ cls "name" ] [ HH.text s.name, HH.small_ [ HH.text (firmwareLabel whole.firmware) ] ]
+    , if parts then partStrip st whole else HH.text ""
     , presetBar st s
     , if isKit s.firmware then HH.text "" else HH.div [ cls "beepbar" ]
         [ HH.button
@@ -513,12 +562,13 @@ chamber st s =
             , HP.title "beep the keyboard's C on the beat, to hear each edit as you make it (space bar)" ]
             [ HH.text (if beeping then "■ beeping C" <> show (st.octave - 1) else "▶ beep C" <> show (st.octave - 1)) ]
         ]
-    , if st.current == Just s.name && not (isKit s.firmware) then twisterMap st s else HH.text ""
-    , voices st s
+    , if st.current == Just s.name && not (isKit s.firmware) then twisterMap st panels s else HH.text ""
+    , voices st whole
     , keyboard st s
     -- a synth's LFOs and envelopes; a kit has none (AC, 2026-12-12)
     , if isKit s.firmware then HH.text "" else ModPanel.view EditSynth s
-    , Rack.sheet { onEdit: EditSynth, onClose: Nothing, jacks: true } (ChoosePad s.name) (fromMaybe 1 (Object.lookup s.name st.pads)) st.panels s
+    , Rack.sheet { onEdit: EditSynth, onClose: Nothing, jacks: true, part: if parts then Just (partOf st whole.name) else Nothing }
+        (ChoosePad s.name) (fromMaybe 1 (Object.lookup s.name st.pads)) panels s
     ]
 
 -- | The voices that can reach this synth, lit when they do. A synth takes
@@ -537,12 +587,18 @@ voices st s =
     let on = not (null (legsTo st.table src s.name))
     in HH.button
          [ cls (if on then "on" else ""), HP.attr (HH.AttrName "aria-pressed") (if on then "true" else "false")
-         , HP.title ((if on then "stop sending " else "send ") <> label src <> (if on then " to " else " to ") <> s.name)
+         , HP.title ((if on then "stop sending " else "send ") <> label src <> " to " <> s.name <> partNote src)
          , HE.onClick \_ -> Route src s.name (not on) ]
          [ HH.text (short src) ]
   label = case _ of
     RM.SDrumLane i -> show (i + 1) <> " " <> P.laneName i
     src -> RM.sourceLabel src
+  -- on a parts synth a head plays its own part, and anything else part 1
+  partNote src
+    | isParts s.firmware = case src of
+        RM.SOdonusHead h -> ", where it plays part " <> show (Parts.partOfSource (Just h))
+        _ -> ", where it plays part 1"
+    | otherwise = ""
   short = case _ of
     RM.SDrumLane i -> P.laneName i
     RM.SOdonusHead h -> "Odonus " <> fromMaybe "?" (Array.index [ "I", "II", "III", "IV" ] h)
@@ -569,12 +625,12 @@ cls = HP.class_ <<< HH.ClassName
 
 -- | The Twister's sixteen encoders, as a 4×4 map of what each one holds and
 -- | which mode it is in (push an encoder to step it: value, amount, source).
-twisterMap :: forall m. State -> Synth -> H.ComponentHTML Action () m
-twisterMap st s =
+twisterMap :: forall m. State -> Panels -> Synth -> H.ComponentHTML Action () m
+twisterMap st panels s =
   HH.div [ cls "twister" ]
     [ HH.span [ cls "field" ] [ HH.text (if isJust st.twister.out then "Twister · bank 4" else "no Twister") ]
     , HH.div [ cls "twgrid", HP.title "the Twister's bank 4: push an encoder to step it from value to amount to source" ]
-        ( Array.range 0 15 <#> \i -> case Tw.knobs st.panels s !! i of
+        ( Array.range 0 15 <#> \i -> case Tw.knobs panels s !! i of
             Nothing -> HH.div [ cls "tw empty" ] []
             Just p ->
               let
@@ -628,3 +684,36 @@ presetBar st s =
                ]
            ]
       )
+
+-- | A parts synth's eight parts: choose one to show and edit it (its preset,
+-- | sheet, modulation and Twister page are the chamber's), and where the
+-- | chosen one sits: its level, pan and output. Odonus's head n plays part n.
+partStrip :: forall m. State -> Synth -> H.ComponentHTML Action () m
+partStrip st s =
+  let
+    chosen = partOf st s.name
+    specs = GeodePanels.paramsNamed "obsidian-parts" st.panels
+    place p = Array.find (\x -> x.name == Parts.paramName chosen p) specs
+    label n = fromMaybe "none" (join (map _.preset (s.parts !! (n - 1))))
+    head n = if n <= 4 then " · Odonus " <> fromMaybe "" (Array.index [ "I", "II", "III", "IV" ] (n - 1)) else ""
+  in
+    HH.div [ cls "parts" ]
+      [ HH.div [ cls "partsel", HP.attr (HH.AttrName "role") "group", HP.attr (HH.AttrName "aria-label") "The synth's parts" ]
+          ( [ HH.span [ cls "field" ] [ HH.text "part" ] ]
+            <> (range 1 Synth.partCount <#> \n ->
+                  HH.button
+                    [ cls (if n == chosen then "on" else ""), HP.attr (HH.AttrName "aria-pressed") (if n == chosen then "true" else "false")
+                    , HE.onClick \_ -> ChoosePart s.name n
+                    , HP.title ("part " <> show n <> head n <> ": " <> label n) ]
+                    [ HH.b_ [ HH.text (show n) ], HH.span [ cls "pname" ] [ HH.text (label n) ] ]) )
+      , HH.div [ cls "partplace" ]
+          ( [ "level", "pan", "out" ] >>= \p -> case place p of
+              Nothing -> []
+              Just spec ->
+                let value = Object.lookup spec.name s.patch
+                in [ HH.label_
+                       [ HH.span [ cls "field" ] [ HH.text p ]
+                       , Rack.control spec value (\v -> EditWhole (SetParam s.name spec.name v))
+                       , HH.span [ cls "val" ] [ HH.text (maybe "default" (Rack.readout spec) value) ]
+                       ] ] )
+      ]

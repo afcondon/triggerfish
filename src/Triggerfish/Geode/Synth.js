@@ -6,19 +6,31 @@ export const loadImpl = () => {
     const xs = raw ? JSON.parse(raw) : null;
     // a synth stored before Cenote has no modulation: say so as null, which
     // PureScript reads as nothing patched
-    return Array.isArray(xs) ? xs.map((x) => ({ ...x, mod: x.mod ?? null, preset: x.preset ?? null })) : null;
+    return Array.isArray(xs) ? xs.map((x) => ({
+      ...x, mod: x.mod ?? null, preset: x.preset ?? null,
+      parts: Array.isArray(x.parts) ? x.parts.map(nullsOf) : [],
+    })) : null;
   } catch (_) {
     return null;
   }
 };
 
+const nullsOf = (p) => ({ patch: p.patch ?? {}, mod: p.mod ?? null, preset: p.preset ?? null });
+
+// a part stores as a synth does: no key for what is unset
+const keysOf = ({ mod, preset, ...rest }) => ({
+  ...rest,
+  ...(mod === null ? {} : { mod }),
+  ...(preset === null ? {} : { preset }),
+});
+
 export const saveImpl = (xs) => () => {
   // a synth with no modulation stores without the key, as before Cenote
   // and one with no preset without that key
-  const out = xs.map(({ mod, preset, ...rest }) => ({
-    ...rest,
-    ...(mod === null ? {} : { mod }),
-    ...(preset === null ? {} : { preset }),
+  // and a synth with no parts (all but a parts synth) without that key
+  const out = xs.map(({ parts, ...rest }) => ({
+    ...keysOf(rest),
+    ...(parts.length === 0 ? {} : { parts: parts.map(keysOf) }),
   }));
   try { window.localStorage.setItem(KEY, JSON.stringify(out)); } catch (_) { /* full or blocked */ }
 };

@@ -45,7 +45,7 @@ import Triggerfish.Geode.Modulation (Modulation, Source(..))
 import Triggerfish.Selene.EnvLibrary as Library
 import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
-import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey)
+import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, firmwareKey, isParts)
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Synth (Patch, Synth, defaultPatch)
 
@@ -95,7 +95,7 @@ same a b = a.firmware == b.firmware && a.name == b.name
 -- | The envelopes are Selene's starting shapes by name
 -- | (`Selene.EnvLibrary`), so they read the same on both pages.
 defaults :: Array Preset
-defaults = allFirmwares >>= \f -> [ preset f "init" [] Modulation.none ] <> starters f
+defaults = Array.filter (not <<< isParts) allFirmwares >>= \f -> [ preset f "init" [] Modulation.none ] <> starters f
 
 -- | A firmware's starting patch with a few params set over it.
 preset :: Firmware -> String -> Array (Tuple String Number) -> Modulation -> Preset
@@ -134,6 +134,8 @@ starters = case _ of
         (lfo 0 WaveSin true 0.125 0.25 # jack "position" (FromLfo 0) 0.4)
     ]
   ObsidianKit -> []
+  -- a parts synth's parts take Obsidian's presets
+  ObsidianParts -> []
   where
   env i shape = Modulation.none { envelopes = fromMaybe Modulation.none.envelopes (Array.updateAt i (starter shape) Modulation.none.envelopes) }
   starter shape = maybe Modulation.defaultEnvelope (_.slot) (Array.find (\st -> st.name == shape) Library.starters)
