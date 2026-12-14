@@ -269,7 +269,9 @@ chartOf on hot live f =
     (map (\l -> { s: l.from, t: l.to, v: widthOf l }) f.links)
     (defaultSankeyConfig width h)
       { nodeWidth = 5.0
-      , nodePadding = if xray then 46.0 else 20.0
+      -- a machine opened into its voices has its fish and name 22 above the
+      -- first of them, so the row above it needs room to clear that
+      , nodePadding = if xray then 46.0 else if Array.null openMachines then 20.0 else 44.0
       , extent = { x0: left, y0: 48.0 + band + fedRoom, x1: rightEdge, y1: h - 40.0 }
       , nodeLayer = layerOf f
       , nodeSort = Just (comparing rankOf)

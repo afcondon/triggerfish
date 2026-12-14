@@ -412,7 +412,13 @@ flow inp = { nodes, links: links <> loopLinks <> quantLinks <> makesLinks <> ban
     let
       m = machineOf r.source
       legs = filter _.on r.legs
-      page = if pageOpen m then mapMaybe (\leg -> stream m (unitOf m r.source) Nothing (notesOf r.source) leg.dest) legs else []
+      -- In Solo Vetula's page plays its own synth and nothing else
+      -- (`Vetula.App`'s sound menu): its rows keep the rig's channels, which
+      -- only the rig plays.
+      pageDests =
+        if m == "vetula" && modeFor inp.mode m /= Atlantis then [ DGeode { synth: "vetula" } ]
+        else map _.dest legs
+      page = if pageOpen m then mapMaybe (stream m (unitOf m r.source) Nothing (notesOf r.source)) pageDests else []
       -- A loop plays on the rig whatever the page does (or with it closed):
       -- down the rig's paths, from the engine.
       fromLoops =

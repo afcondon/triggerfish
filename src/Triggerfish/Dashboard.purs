@@ -114,8 +114,15 @@ type Machine =
   , playable :: Boolean
   }
 
+-- | The machines on the chart. On the web (trigger-fish.app) only the two
+-- | that announce themselves on the tab bus and make music with no rig.
 machines :: Array Machine
 machines =
+  if Web.onTheWeb then filter (\m -> m.slot `elem` [ "odonus", "vetula" ]) everyMachine
+  else everyMachine
+
+everyMachine :: Array Machine
+everyMachine =
   [ { slot: "odonus", name: "Odonus", href: "/odonus.html", target: "atlantis-odonus", playable: true }
   , { slot: "vetula", name: "Vetula", href: "/vetula.html", target: "atlantis-vetula", playable: true }
   , { slot: "balistes", name: "Balistes", href: "/balistes.html", target: "atlantis-balistes", playable: true }
@@ -500,8 +507,9 @@ handleAction = case _ of
     syncCards
 
   FromHash h -> do
-    H.modify_ _ { lens = lensOfHash h, confirmingDown = false }
-    if isRoutingHash h then H.modify_ _ { mixerOpen = false } *> handleAction (OpenMatrix Nothing)
+    -- the web has no rig: the X-ray, Storage and the routing grids are its
+    H.modify_ _ { lens = if Web.onTheWeb then FlowView.Flowing else lensOfHash h, confirmingDown = false }
+    if isRoutingHash h && not Web.onTheWeb then H.modify_ _ { mixerOpen = false } *> handleAction (OpenMatrix Nothing)
     else if h == "geode" then handleAction OpenMixer
     else H.modify_ _ { matrix = false, focus = Nothing, pick = Nothing, mixerOpen = false }
 
@@ -828,7 +836,10 @@ render st =
         [ case unit of
             _
               | st.matrix -> routing
-              | st.mixerOpen -> Mixer.view { mix: st.mix, synths: st.synths, heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
+              | st.mixerOpen -> Mixer.view { mix: st.mix
+                  -- on the web, only the synths of the machines it serves
+                  , synths: if Web.onTheWeb then filter (\g -> g.name /= "balistes") st.synths else st.synths
+                  , heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
               | otherwise -> flowChart st
         ]
     ]
@@ -954,7 +965,7 @@ flowChart st =
           FlowView.Storage -> [ storageStrip ]
           FlowView.Flowing -> []) <>
     [ HH.div [ cls ("flow-chart" <> if st.allVoices then " all-voices" else "") ]
-        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle, band: Band } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: st.hidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
+        [ FlowView.chart { hover: Hover, link: ChartLink, port: PortClick, cable: CableClick, play: Command, peek: Peek, restart: RigControl, engine: SetLimulusEngine, loop: LoopToggle, band: Band } st.hot { playing: Array.nub (map _.slot (filter (playing st) machines) <> (if null (liveBanks st) then [] else [ "selene" ])), rigUp: st.rigUp, tempo: st.tempo, lamps, hidden: chartHidden, keyHot: st.keyHot, patch, dock, locked: st.locked, peeked: st.peeked, lens: st.lens, limulusEngine: st.limulusEngine }
             ( Flow.flow
                 { mode: st.mode
                 , table: chartTable st
@@ -1016,6 +1027,9 @@ flowChart st =
     -- the stage says so; or, for Selene, the rig keeps banks the modular runs
     && (Map.lookup slot st.rigPlaying == Just true || slot == "selene" && not (null (liveBanks st)))
     && not (maybe false (isOpen st) (find (\m -> m.slot == slot) machines))
+  -- On the web the harmony patch bay is the rig's (`odonus/feeds`): Odonus
+  -- follows Vetula from its own Key strip there, so the chart shows no ports.
+  chartHidden = if Web.onTheWeb then Array.nub ([ "s-quant" ] <> st.hidden) else st.hidden
   -- The patch bay: a port for every row of the harmony matrix, the cables
   -- its routes make, and the port clicked first.
   patch =
@@ -1257,6 +1271,16 @@ topBar st =
         -- lenses, the routing grids, the Geode mixer. Each is an address, so
         -- a bookmark or a link lands on it.
         , HH.nav [ cls "tabs", HP.attr (AttrName "aria-label") "Views" ]
+            if Web.onTheWeb then
+            -- trigger-fish.app: the chart and the synths, Melichthys (no slot
+            -- on the tab bus, so not on the chart) and the Gazette
+            [ tab (onChart FlowView.Flowing) "#" "Flow" "What plays, and where it goes."
+            , tab st.mixerOpen "#geode" "Mixer" "The Geode synths' levels, sends and effects."
+            , HH.a [ cls "tab", HP.href "/cenote.html", HP.target "atlantis-cenote", HP.title "Cenote: shape the Geode synths' sounds, and play them" ] [ HH.text "Cenote" ]
+            , HH.a [ cls "tab", HP.href "/melichthys.html", HP.target "atlantis-melichthys", HP.title "Melichthys: Odonus's heads over one long drawn line" ] [ HH.text "Melichthys" ]
+            , HH.a [ cls "tab about", HP.href "/gazette.html", HP.target "atlantis-about" ] [ HH.text "About" ]
+            ]
+            else
             [ tab (onChart FlowView.Flowing) "#" "Flow" "What plays, and where it goes."
             , tab (onChart FlowView.XRay) "#atlantis" "X-ray" "The rig's processes on its whole skeleton: each one's state and restart, with the flow faded behind."
             , tab (onChart FlowView.Storage) "#storage" "Storage" "What each part keeps, and how long it lasts, on the same skeleton as the X-ray."
@@ -1267,12 +1291,13 @@ topBar st =
             ]
         , HH.span [ cls "spacer" ] []
         , maybe (HH.text "") (TempoWidget.view (Just { bump: BumpTempo, set: SetTempo })) st.clock
-        , linkHealth st
+        , if Web.onTheWeb then HH.text "" else linkHealth st
         , HH.button [ cls "btn", HE.onClick \_ -> StopAll, HP.disabled (not (Array.any (playing st) machines)) ] [ HH.text "■ Stop all" ]
         , HH.button [ cls "btn alarm", HE.onClick \_ -> Hush ] [ HH.text "Hush" ]
         ]
         )
-    , machineBar st
+    -- the web is always Solo, and has no rig to draw or open voices on
+    , if Web.onTheWeb then HH.text "" else machineBar st
     ]
   where
   onChart l = not st.matrix && not st.mixerOpen && st.lens == l
