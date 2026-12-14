@@ -49,6 +49,7 @@ module Triggerfish.Routing.Model
   , Table
   , defaultTable
   , defaultTableFor
+  , rigTableFor
   , defaultPort
   , healPorts
   , legsFor
@@ -438,7 +439,24 @@ healPorts ports = map \r -> r { legs = map (\l -> l { dest = heal l.dest }) r.le
 defaultTable :: Table
 defaultTable = defaultTableFor []
 
--- | The default table == the standard Ableton project template, plus the FH-2
+-- | The table a browser starts with (AC, 2026-12-14): each machine plays its
+-- | own synth in the page (`Geode.Instruments`), so Solo sounds with nothing
+-- | routed by hand. Odonus's heads play the `odonus` synth, a part each, and
+-- | Balistes' lanes the `balistes` kit, by their GM notes. Vetula's rows keep
+-- | the rig's channels: its page plays its own voice in Solo, not the table.
+-- |
+-- | The rig's table, MIDI to Ableton and the FH-2's envelopes and gates, is
+-- | `rigTableFor`.
+defaultTableFor :: Array String -> Table
+defaultTableFor ports = map own (rigTableFor ports)
+  where
+  own r = case r.source of
+    SOdonusHead _ -> r { legs = [ geodeLeg r.source "odonus" ] }
+    SDrumLane _ -> r { legs = [ geodeLeg r.source "balistes" ] }
+    _ -> r
+  geodeLeg src synth = newLeg src (DGeode { synth })
+
+-- | The rig's table == the standard Ableton project template, plus the FH-2
 -- | envelope and drum-gate bindings the rig is actually patched for, with its
 -- | MIDI legs on `defaultPort` of these ports.
 -- |
@@ -450,8 +468,8 @@ defaultTable = defaultTableFor []
 -- | a Drum Rack (`drumPad`; GM notes until 2026-10-13). The first four ALSO drive FHX-8GT jacks 5..8, which
 -- | reproduces `apply-drum-breakout.mjs`'s `KIT` table — the same four rows, now
 -- | somewhere a player can change them.
-defaultTableFor :: Array String -> Table
-defaultTableFor ports =
+rigTableFor :: Array String -> Table
+rigTableFor ports =
   odonus <> drums <> [ { source: SVetulaVoice "", legs: [ midiLeg iac 5 ], fallsBack: true } ]
   where
   iac = defaultPort ports

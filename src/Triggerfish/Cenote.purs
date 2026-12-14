@@ -54,6 +54,7 @@ import Data.Map (Map)
 import Data.Map as Map
 import Effect.Timer (setInterval)
 import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Instruments as Instruments
 import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Route as Route
 import Triggerfish.Routing.Edit (Edit(..))
@@ -187,7 +188,7 @@ handleAction = case _ of
     void $ liftEffect $ setInterval 50 (HS.notify listener Frame)
 
   SynthsStored -> do
-    xs <- liftEffect Synth.load
+    xs <- liftEffect Instruments.load
     H.modify_ _ { synths = xs }
 
   RoutingStored -> do

@@ -93,6 +93,7 @@ import Triggerfish.Geode.Panels as GeodePanels
 import Triggerfish.Geode.Rack as Rack
 import Triggerfish.Geode.Firmware (firmwareLabel)
 import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Instruments as Instruments
 import Triggerfish.Geode.Synth as Synth
 import Triggerfish.Routing.Store as RStore
 import Triggerfish.SampleSets (SampleSet)
@@ -658,7 +659,7 @@ handleAction = case _ of
     folds <- liftEffect RoutingFolds.load
     -- the voice may have been changed in Vetula since: read it as it opens
     voice <- liftEffect Voice.chosen
-    synths <- liftEffect Synth.load
+    synths <- liftEffect Instruments.load
     H.modify_ _ { matrix = true, routingFolds = folds, mixerOpen = false, focus = focus, pick = Nothing, sheet = Nothing, browserVoice = voice, synths = synths }
     -- the firmwares' params, once: geode-web's table, from /geode/
     st <- H.get
@@ -688,7 +689,7 @@ handleAction = case _ of
   OpenMixer -> do
     liftEffect (Route.writeHash "geode")
     mix <- liftEffect Mix.load
-    synths <- liftEffect Synth.load
+    synths <- liftEffect Instruments.load
     H.modify_ _ { mixerOpen = true, mix = mix, synths = synths, matrix = false, meters = [] }
     -- the effects' params, once: geode-web's table, from /geode/
     st <- H.get
@@ -748,7 +749,7 @@ handleAction = case _ of
     mix <- liftEffect Mix.load
     H.modify_ _ { mix = mix }
   SynthsStored -> do
-    synths <- liftEffect Synth.load
+    synths <- liftEffect Instruments.load
     H.modify_ _ { synths = synths }
   -- kept only while the mixer is open: a frame a tenth of a second would
   -- otherwise redraw the chart for nothing

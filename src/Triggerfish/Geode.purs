@@ -112,6 +112,7 @@ import Triggerfish.Geode.Firmware (Firmware(..), allFirmwares, firmwareFromKey, 
 import Triggerfish.Geode.Mix (Master)
 import Triggerfish.Geode.Mix as Mix
 import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Instruments as Instruments
 import Triggerfish.Geode.Synth as Synth
 import Type.Proxy (Proxy(..))
 
@@ -317,7 +318,7 @@ synths :: Effect (Array Synth)
 synths = Ref.read state.synths >>= case _ of
   Just xs -> pure xs
   Nothing -> do
-    xs <- Synth.load
+    xs <- Instruments.load
     Ref.write (Just xs) state.synths
     Synth.onChange refresh
     pure xs
@@ -327,7 +328,7 @@ synths = Ref.read state.synths >>= case _ of
 -- | firmware or a larger pool loads afresh. Call after saving the synths.
 refresh :: Effect Unit
 refresh = do
-  xs <- Synth.load
+  xs <- Instruments.load
   Ref.write (Just xs) state.synths
   live <- Ref.read state.live
   for_ (Map.toUnfoldable live :: Array (Tuple String Live)) \(Tuple name l) ->

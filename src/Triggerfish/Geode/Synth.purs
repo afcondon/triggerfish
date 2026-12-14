@@ -16,7 +16,6 @@ module Triggerfish.Geode.Synth
   , Part
   , newPart
   , partCount
-  , defaultSynths
   , newSynth
   , defaultPatch
   , instrumentOf
@@ -26,7 +25,7 @@ module Triggerfish.Geode.Synth
   , nextOverflow
   , minVoices
   , maxVoices
-  , load
+  , loadOr
   , save
   , onChange
   , find
@@ -88,11 +87,6 @@ minVoices = 1
 
 maxVoices :: Int
 maxVoices = 8
-
--- | One synth per firmware, named for it, so a route saved as `geode:obsidian`
--- | before synths existed still names something.
-defaultSynths :: Array Synth
-defaultSynths = allFirmwares <#> \f -> newSynth (firmwareKey f) f
 
 -- | A synth as first made: four voices, round-robin, stealing the oldest.
 newSynth :: String -> Firmware -> Synth
@@ -184,11 +178,11 @@ type Stored =
 
 type StoredPart = { patch :: Patch, mod :: Nullable Modulation.Stored, preset :: Nullable String, tween :: Nullable TweenTo }
 
--- | The stored synths, or the defaults when none are stored. A stored synth
--- | that does not decode (a firmware this build lacks) is dropped, not the
--- | whole list with it.
-load :: Effect (Array Synth)
-load = map (maybe' defaultSynths (Array.mapMaybe decode) <<< toMaybe) loadImpl
+-- | The stored synths, or `defaults` when none are stored (the machines'
+-- | own, `Instruments.load`). A stored synth that does not decode (a
+-- | firmware this build lacks) is dropped, not the whole list with it.
+loadOr :: Array Synth -> Effect (Array Synth)
+loadOr defaults = map (maybe' defaults (Array.mapMaybe decode) <<< toMaybe) loadImpl
   where
   maybe' d f = case _ of
     Nothing -> d

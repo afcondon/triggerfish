@@ -34,6 +34,7 @@ import Data.Nullable (Nullable, toMaybe)
 import Effect (Effect)
 import Triggerfish.Geode as Geode
 import Triggerfish.Geode.Synth as Synth
+import Triggerfish.Geode.Instruments as Instruments
 import Triggerfish.Web as Web
 
 -- | One note: MIDI number, velocity (0–127), when (ms from now) and how long.
@@ -50,7 +51,7 @@ derive instance Eq BrowserVoice
 allVoices :: Effect (Array BrowserVoice)
 allVoices
   | Web.onTheWeb = pure [ Piano ]
-  | otherwise = Synth.load <#> \xs -> [ Piano ] <> map (\s -> Geode { name: s.name, firmware: s.firmware }) xs
+  | otherwise = Instruments.load <#> \xs -> [ Piano ] <> map (\s -> Geode { name: s.name, firmware: s.firmware }) xs
 
 -- | The stored spelling: a wire format, so don't change one.
 voiceKey :: BrowserVoice -> String
@@ -68,12 +69,14 @@ voiceTitle = case _ of
   Piano -> "the electric piano (Web Audio)"
   Geode g -> "the Geode synth " <> g.name <> ", on " <> Geode.firmwareLabel g.firmware <> ": " <> Geode.firmwareSummary g.firmware
 
--- | The voice this browser plays; the piano until one is chosen.
+-- | The voice this browser plays. Until one is chosen, Vetula's own synth
+-- | (`Geode.Instruments`) where there is one, else the piano.
 chosen :: Effect BrowserVoice
 chosen = do
   m <- loadVoice
   voices <- allVoices
-  pure (fromMaybe Piano (find (\v -> Just (voiceKey v) == m) voices))
+  let own = find (\v -> voiceKey v == "geode:" <> Instruments.machineName Instruments.Vetula) voices
+  pure (fromMaybe (fromMaybe Piano own) (find (\v -> Just (voiceKey v) == m) voices))
 
 -- | Choose the voice, and start loading it if it is a Geode firmware, so its
 -- | first note sounds (this is called from the chooser's click).

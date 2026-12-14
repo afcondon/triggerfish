@@ -15,7 +15,7 @@ import Effect.Console (log)
 import Test.Assert (assert')
 import Triggerfish.Bosun as Bosun
 import Triggerfish.Flow (Inputs, Signal(..), flow, keeps, layerOf, onTheBeat, skeleton)
-import Triggerfish.Routing.Model (Destination(..), Source(..), Table, defaultTableFor)
+import Triggerfish.Routing.Model (Destination(..), Source(..), Table, rigTableFor)
 import Triggerfish.Transport (Mode(..))
 
 ports :: Array String
@@ -24,7 +24,7 @@ ports = [ "IAC Driver Tidal", "FH-2", "continuo" ]
 base :: Inputs
 base =
   { mode: Solo
-  , table: defaultTableFor ports
+  , table: rigTableFor ports
   , ports: { found: ports, rigUp: true }
   , machines: [ "odonus" ]
   , open: []

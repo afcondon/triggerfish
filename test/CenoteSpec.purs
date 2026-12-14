@@ -19,6 +19,8 @@ import Triggerfish.Geode.Modulation (Source(..))
 import Triggerfish.Geode.Modulation as Modulation
 import Triggerfish.Geode.Panels (Kind(..), ParamSpec)
 import Triggerfish.Geode.Parts as Parts
+import Triggerfish.Geode.Instruments as Instruments
+import Triggerfish.Routing.Model as RM
 import Triggerfish.Geode.Tween as Tween
 import Triggerfish.Geode.Presets as Presets
 import Triggerfish.Geode.Rack (SynthEdit(..), applyEdit)
@@ -134,6 +136,40 @@ runCenoteTests = do
     (Parts.partVoice 2 == { bank: 3, slot: 1 } && Parts.partVoice 6 == { bank: 1, slot: 1 })
   assert' "Odonus head n plays part n + 1; anything else part 1"
     (map Parts.partOfSource [ Just 0, Just 3, Nothing, Just 9 ] == [ 1, 4, 1, 1 ])
+
+  log "Cenote: each machine's own synth"
+  let
+    named = map _.name Instruments.defaults
+    vetula = Array.find (\x -> x.name == "vetula") Instruments.defaults
+    tbl = RM.defaultTableFor [ "IAC Driver Tidal" ]
+    legsOf src = map _.dest (RM.legsFor tbl src)
+  assert' "a browser starts with odonus, vetula and balistes"
+    (named == map Instruments.machineName [ Instruments.Odonus, Instruments.Vetula, Instruments.Balistes ])
+  assert' "odonus is a parts synth, balistes the kit"
+    (map _.firmware Instruments.defaults == [ ObsidianParts, Obsidian, ObsidianKit ])
+  assert' "vetula is an eight-voice Obsidian on a pad"
+    (map _.voices vetula == Just 8 && (vetula >>= _.preset) == Just "pad: warm")
+  assert' "a first-run table plays Odonus's heads on odonus and the lanes on balistes"
+    ( legsOf (RM.SOdonusHead 2) == [ RM.DGeode { synth: "odonus" } ]
+        && legsOf (RM.SDrumLane 0) == [ RM.DGeode { synth: "balistes" } ] )
+  assert' "the rig's table is still Ableton's channels"
+    (Array.head (map _.dest (RM.legsFor (RM.rigTableFor [ "IAC Driver Tidal" ]) (RM.SOdonusHead 0)))
+      == Just (RM.DMidi { port: "IAC Driver Tidal", channel: 1 }))
+  assert' "ensure adds a machine's synth once, and leaves a synth of that name alone"
+    ( length (Instruments.ensure Instruments.Odonus []) == 1
+        && Instruments.ensure Instruments.Odonus [ newSynth "odonus" Mica ] == [ newSynth "odonus" Mica ] )
+  let
+    shelfV = Instruments.shelf Instruments.Vetula Obsidian Presets.defaults
+    shelfO = Instruments.shelf Instruments.Odonus Obsidian Presets.defaults
+  assert' "Vetula's shelf is the pads, Odonus's the rest"
+    ( map _.name shelfV.first == [ "pad: warm", "pad: strings", "pad: hollow", "pad: glass" ]
+        && Array.elem "pluck" (map _.name shelfO.first) && not (Array.elem "pad: warm" (map _.name shelfO.first)) )
+  let
+    pluck = Presets.lookup Obsidian "pluck" Presets.defaults
+    onPart3 = map (\p -> Instruments.useSound "odonus" (Just 3) (Presets.presetSound p) Instruments.defaults) pluck
+    partPreset n xs = Array.find (\x -> x.name == "odonus") xs >>= \x -> x.parts !! (n - 1) >>= _.preset
+  assert' "a preset chosen for head III lands on part 3 alone"
+    ( (onPart3 >>= partPreset 3) == Just "pluck" && (onPart3 >>= partPreset 2) == Nothing )
   where
   join = case _ of
     Just (Just x) -> Just x
