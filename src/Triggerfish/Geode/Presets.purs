@@ -36,6 +36,7 @@ module Triggerfish.Geode.Presets
 import Prelude
 
 import Data.Array as Array
+import Data.Int (toNumber)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Tuple (Tuple)
 import Data.Tuple.Nested ((/\))
@@ -115,6 +116,16 @@ starters = case _ of
         (lfo 0 WaveSin true 0.25 0.25 # jack "morph" (FromLfo 0) 0.4)
     , preset Obsidian "wobble" [ "harmonics" /\ 0.5 ]
         (lfo 1 WaveTri false 0.5 0.5 # jack "harmonics" (FromLfo 1) (-0.3))
+    -- Pads, for Vetula's held chords (2026-12-14). The green bank, because
+    -- it is the bank a held note sustains today: the gate holds its LPG
+    -- open and DECAY is the release. Each opens its modulation index slowly
+    -- under one of Selene's slow envelopes, beats a little from DETUNE, and
+    -- moves under a free LFO spread across the voices so a chord's notes
+    -- drift apart. Checked offline (sustain, release, beating), not by ear.
+    , pad "pad: warm" 5 5 0.25 0.15 "pad" 0.5 (lfo 0 WaveSin false 0.15 0.25 # jack "morph" (FromLfo 0) 0.25)
+    , pad "pad: strings" 1 1 0.2 0.1 "swell" 0.45 (lfo 0 WaveTri false 0.2 0.33 # jack "detune" (FromLfo 0) 0.2)
+    , pad "pad: hollow" 3 2 0.2 0.1 "tide" 0.4 (lfo 0 WaveSin false 0.08 0.125 # jack "morph" (FromLfo 0) 0.3)
+    , pad "pad: glass" 6 11 0.15 0.05 "bloom" 0.3 (lfo 0 WaveSin false 0.1 0.25 # jack "morph" (FromLfo 0) 0.2)
     ]
   Mica ->
     [ preset Mica "strum" [ "decay" /\ 0.35 ]
@@ -146,6 +157,15 @@ starters = case _ of
     let l = { slot: (Modulation.onlyWave w Modulation.defaultLfo.slot) { rate = rate }, tempo, spread }
     in Modulation.none { lfos = fromMaybe Modulation.none.lfos (Array.updateAt i l Modulation.none.lfos) }
   jack name src amount m = m { jacks = Object.insert name { source: src, amount } m.jacks }
+  -- A green-bank pad: its algorithm (slot), ratio set (HARMONICS steps
+  -- through sixteen), detune and resting index, an envelope opening the
+  -- index, and the LFO on top. DECAY 0.92 is a release of about two seconds.
+  pad name slot ratioSet detune timbre shape depth m =
+    preset Obsidian name
+      [ "bank" /\ 0.0, "slot" /\ toNumber slot, "harmonics" /\ ((toNumber ratioSet + 0.5) / 16.0)
+      , "timbre" /\ timbre, "decay" /\ 0.92, "detune" /\ detune ]
+      (envInto 0 shape (m # jack "timbre" (FromEnvelope 0) depth))
+  envInto i shape m = m { envelopes = fromMaybe m.envelopes (Array.updateAt i (starter shape) m.envelopes) }
 
 -- | A firmware's shipped presets back as they shipped, over any edits to
 -- | them. Presets of your own are kept.
