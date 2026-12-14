@@ -145,10 +145,12 @@ runCenoteTests = do
     legsOf src = map _.dest (RM.legsFor tbl src)
   assert' "a browser starts with odonus, vetula and balistes"
     (named == map Instruments.machineName [ Instruments.Odonus, Instruments.Vetula, Instruments.Balistes ])
-  assert' "odonus is a parts synth, balistes the kit"
-    (map _.firmware Instruments.defaults == [ ObsidianParts, Obsidian, ObsidianKit ])
-  assert' "vetula is an eight-voice Obsidian on a pad"
-    (map _.voices vetula == Just 8 && (vetula >>= _.preset) == Just "pad: warm")
+  assert' "odonus is a parts synth, vetula an Opal, balistes the kit"
+    (map _.firmware Instruments.defaults == [ ObsidianParts, Opal, ObsidianKit ])
+  assert' "vetula starts on Opal's strings"
+    ((vetula >>= _.preset) == Just "strings")
+  assert' "on Opal, Vetula's shelf is every sound"
+    (map _.name (Instruments.shelf Instruments.Vetula Opal Presets.defaults).first == [ "init", "strings", "low strings", "choir", "glass organ", "slow swell" ])
   assert' "a first-run table plays Odonus's heads on odonus and the lanes on balistes"
     ( legsOf (RM.SOdonusHead 2) == [ RM.DGeode { synth: "odonus" } ]
         && legsOf (RM.SDrumLane 0) == [ RM.DGeode { synth: "balistes" } ] )

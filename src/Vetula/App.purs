@@ -64,7 +64,7 @@ import Web.UIEvent.WheelEvent as WE
 import Vetula.SvgCoord (svgYFromEvent, svgXFromEvent, isFormField, surfaceHidden)
 import Vetula.Field as Field
 import Vetula.KeyLabel (groupLabel, parseKeyLabel)
-import Vetula.Voice as Voice
+import Vetula.Sound as Sound
 
 import Vetula.Generate (GenMode(..), generateCandidates)
 import Binnacle as Binnacle
@@ -532,8 +532,7 @@ type State =
   , midiOut :: Maybe Midi.MidiOut
   , midiName :: String
   , auditionSel :: AuditionSel      -- where the audition goes (Off/Continuo/Midi); shell-driven
-  , browserVoice :: Voice.BrowserVoice  -- which voice the browser plays: the piano or a Geode firmware
-  , voiceMenu :: Array Voice.MenuItem   -- the sound menu: the piano, Vetula's pads, the other synths
+  , voiceMenu :: Array Sound.MenuItem   -- the sound menu: Vetula's synth's presets (`Vetula.Sound`)
   , previewChan :: Int              -- the MIDI channel chord/path AUDITION plays on (own
                                     -- routable channel, so ATLANTIS preview can be cued
                                     -- separately from the voices; 0-indexed like voices)
@@ -852,7 +851,7 @@ data Action
   | StaffDrop Event        -- a progression dropped on the staff: open it
   | VoicePulse Int         -- a note sounded on channel n: its voice's tile pulses
   | CycleSound             -- where previews sound: browser, continuo, MIDI, off
-  | ChooseVoice String     -- the sound menu's choice (`Voice.chooseItem`)
+  | ChooseVoice String     -- the sound menu's choice (`Sound.choose`)
   | SetSideDensity Int
   | LevelWheel Event Number -- the wheel over the field: step the level of detail
   | RollBass Int           -- roll the revoiced chord's bass to the next/previous chord tone
@@ -964,7 +963,6 @@ component = H.mkComponent
       , midiOut: Nothing
       , midiName: "…"
       , auditionSel: AuditionBrowser    -- the browser's voice until the rig answers (then Continuo)
-      , browserVoice: Voice.Piano       -- read from the store on Initialize
       , voiceMenu: []
       -- chord/path auditions default to the canonical Vetula channel (MIDI ch 5,
       -- where the standard config parks a pad/strings) — `playChord` sends this raw
@@ -1141,6 +1139,8 @@ handleQuery = case _ of
       silenceHeld st
       H.modify_ \s' -> s' { voices = map (_ { held = [] }) s'.voices }
     H.modify_ _ { authority = s }
+    -- Atlantis offers more engines than Solo
+    when ((s == Rig) /= (st.authority == Rig)) readSoundMenu
     when (nowArmed /= st.armed) do
       H.modify_ _ { armed = nowArmed }
       reconcilePerf
@@ -1910,9 +1910,8 @@ handleActionCore = case _ of
     scenes <- liftEffect $ Library.open sceneDoc [] (HS.notify sceneL unit)
     H.modify_ _ { perfScenes = scenes.items, sceneShelf = Just scenes.shelf }
     -- Where this viewer chose to hear auditions, if they have.
-    voice <- liftEffect Voice.chosen
-    voiceMenu <- liftEffect Voice.menu
-    H.modify_ _ { browserVoice = voice, voiceMenu = voiceMenu }
+    liftEffect Sound.ensure
+    readSoundMenu
     msound <- liftEffect Store.loadSound
     for_ (msound >>= soundFromValue) \sel -> H.modify_ _ { auditionSel = sel, soundChosen = true }
     -- Announce the opening stage so the shell can write a COMPLETE URL from a cold
@@ -1925,10 +1924,10 @@ handleActionCore = case _ of
     -- response to a USER GESTURE, so this page-load request often resolves to
     -- "no Web-MIDI" the first time; clicking the sound chip (CycleSound ->
     -- setSound) re-runs it from a real gesture. See connectMidi.
-    -- On the web, Web MIDI is asked for only when MIDI is the sound chosen
-    -- (AC, 2026-10-27: "if we're not using it... better not to").
-    selNow <- H.gets _.auditionSel
-    unless (Web.onTheWeb && selNow /= AuditionMidi) connectMidi
+    -- On the web, Web MIDI is never asked for: the static site is Solo,
+    -- which sounds only through Vetula's synth (AC, 2026-12-14; and
+    -- 2026-10-27: "if we're not using it... better not to").
+    unless Web.onTheWeb connectMidi
     -- The shared transport: connect Binnacle (free-run 120 → Link-lock on the
     -- rig) and run the lookahead scheduler. It ticks the 16th-note grid always;
     -- PerfTick gates on `playing`, so Vetula is a clock-peer of Odonus/Balistes
@@ -2139,9 +2138,8 @@ handleActionCore = case _ of
 
 
   ChooseVoice value -> do
-    v <- liftEffect (Voice.chooseItem value)
-    voiceMenu <- liftEffect Voice.menu
-    H.modify_ _ { browserVoice = v, voiceMenu = voiceMenu }
+    liftEffect (Sound.choose value)
+    readSoundMenu
 
   MidiReady mout nm ->
     H.modify_ _ { midiOut = mout, midiName = nm }
@@ -3152,7 +3150,7 @@ handleActionCore = case _ of
           -- Rig authority: keep advancing each voice's read-head so the pulse and
           -- cursor march on (the nav harmonic strip stays live in every pane), but
           -- pass no MIDI-out, since the rig's voices are the sound. Local: emit as normal.
-          mout = if st.authority == Local then st.midiOut else Nothing
+          mout = perfSink st
       voices' <- liftEffect $ traverse (stepVoice mout st.routing reefChords tick.index pulseMs tick.delayMs rec) st.voices
       -- PERFORM boxes: query each filled box's `Pattern` for the current cycle and
       -- schedule the notes it yields (block together; arp/`fast` subdivide). A box
@@ -3416,11 +3414,18 @@ relibrary lib s = s
   , lastCapIdx = s.lastCapIdx >>= (s.library !! _) >>= \e -> findIndex (\x -> x.name == e.name) lib
   }
 
+-- | The sound menu as it stands, for the mode the page is in.
+readSoundMenu :: forall o m. MonadAff m => H.HalogenM State Action Slots o m Unit
+readSoundMenu = do
+  st <- H.get
+  voiceMenu <- liftEffect (Sound.menu (st.authority == Rig))
+  H.modify_ _ { voiceMenu = voiceMenu }
+
 -- | Note-off every voice's currently-held notes.
 silenceHeld :: forall o m. MonadAff m => State -> H.HalogenM State Action Slots o m Unit
 silenceHeld st =
-  liftEffect $ for_ st.midiOut \out ->
-    for_ st.voices \v -> for_ v.held \nn -> Midi.noteOffAt out { channel: Routing.toWire (midiChannelFor st.routing v), note: nn, delayMs: 0.0 }
+  liftEffect $ for_ (perfSink st) \out ->
+    out.silence (nub (map (\v -> Routing.toWire (midiChannelFor st.routing v)) (filter (not <<< Array.null <<< _.held) st.voices)))
 
 -- | The performed progression: the live `path` (`pathSteps`), so the voices
 -- | read what you're building, with no load-a-copy step. Kept as a named alias
@@ -3465,7 +3470,7 @@ toReefVoice routing v =
 -- | CONSTRUCTION (block / arp / strum all gated notes; strum's ties come out as one
 -- | long gate). A → odo voice sounds no MIDI, it just advances its read-head so the
 -- | shell can poll its chord. `held` is retired — gated notes end themselves.
-stepVoice :: Maybe Midi.MidiOut -> Map String Int -> Array RV.VChord -> Int -> Number -> Number -> (EmitRec -> Effect Unit) -> Voice -> Effect Voice
+stepVoice :: Maybe Sound.Sink -> Map String Int -> Array RV.VChord -> Int -> Number -> Number -> (EmitRec -> Effect Unit) -> Voice -> Effect Voice
 stepVoice mout routing reefChords pulse pulseMs baseDelayMs rec v =
   let rv = toReefVoice routing v
       clock = voiceClock (length reefChords) v
@@ -3479,7 +3484,7 @@ stepVoice mout routing reefChords pulse pulseMs baseDelayMs rec v =
     ToMidi -> do
       for_ mout \out ->
         for_ emit \e -> do
-          Midi.scheduleNote out
+          out.note
             { channel: Routing.toWire (midiChannelFor routing v), note: e.note, velocity: e.velocity
             , delayMs: baseDelayMs, durMs: e.durPulses * pulseMs }
           -- tap: record the emitted note for the capture logbook (#28). headIdx = the
@@ -3698,7 +3703,7 @@ boxPlain box = foldl (\p lyr -> applyLayer lyr p) base box.stack
 -- | `delayMs` and prepends it to the logbook (#28).
 type EmitRec = { pitch :: Int, headIdx :: Int, delayMs :: Number, vel :: Int, gateMs :: Number }
 
-scheduleBox :: Midi.MidiOut -> Int -> Number -> Number -> Number -> (EmitRec -> Effect Unit) -> PerfBox -> Effect Unit
+scheduleBox :: Sound.Sink -> Int -> Number -> Number -> Number -> (EmitRec -> Effect Unit) -> PerfBox -> Effect Unit
 scheduleBox out c cycleMs _beatMs baseDelayMs rec box =
   case box.phrase of
     -- ORIGINAL channel mode (#27b): faithful multi-channel playback — each active
@@ -3726,7 +3731,7 @@ velocityAt stack c = foldl pick defaultVelocity stack
 -- | Schedule the strikes that begin in cycle `c` on one channel, each placed by its
 -- | onset within the cycle, struck once (a chord held over cycles by `slow`
 -- | sounds on its onset only), with a `rec` tap for the capture logbook (#28).
-schedulePlain :: Midi.MidiOut -> Int -> Int -> Number -> Number -> Realise -> Int -> Plain -> (EmitRec -> Effect Unit) -> Effect Unit
+schedulePlain :: Sound.Sink -> Int -> Int -> Number -> Number -> Realise -> Int -> Plain -> (EmitRec -> Effect Unit) -> Effect Unit
 schedulePlain out channel c cycleMs baseDelayMs realise velocity plain rec =
   for_ (Plain.onsetsIn c plain) \strike ->
     let startMs = baseDelayMs + (strike.start - toNumber c) * cycleMs
@@ -3738,7 +3743,7 @@ schedulePlain out channel c cycleMs baseDelayMs realise velocity plain rec =
         noteDur = max 20.0 (slotMs * 0.9)
     in for_ (mapWithIndex Tuple strike.notes) \(Tuple k note) -> do
          let d = startMs + toNumber k * stepMs
-         Midi.scheduleNote out { channel, note, velocity, delayMs: d, durMs: noteDur }
+         out.note { channel, note, velocity, delayMs: d, durMs: noteDur }
          rec { pitch: note, headIdx: channel, delayMs: d, vel: velocity, gateMs: noteDur }
 
 -- | A progression as a clip for Quadrat: one chord a beat (`chordMicros`),
@@ -3792,16 +3797,29 @@ playChordQuiet c = auditionStyled (playNotes c)
 
 -- | **Every audition note goes through here**: to the MIDI port the shell chose,
 -- | or to the browser's own voice when that is the choice or no port answered.
-auditionNote :: State -> Voice.Note -> Effect Unit
-auditionNote st n = case st.auditionSel, st.midiOut of
-  AuditionOff, _ -> pure unit
-  AuditionBrowser, _ -> Voice.play n
-  _, Just out -> Midi.scheduleNote out { channel: st.previewChan, note: n.note, velocity: n.velocity, delayMs: n.delayMs, durMs: n.durMs }
-  _, Nothing -> Voice.play n
+auditionNote :: State -> Geode.Note -> Effect Unit
+auditionNote st n = for_ (previewSink st) \out ->
+  out.note { channel: st.previewChan, note: n.note, velocity: n.velocity, delayMs: n.delayMs, durMs: n.durMs }
+
+-- | Where previews sound: in Solo, Vetula's synth and nothing else; in
+-- | Atlantis, where the shell's ⌥1 says (the synth, a MIDI port, or off).
+previewSink :: State -> Maybe Sound.Sink
+previewSink st
+  | st.authority /= Rig = Just Sound.synthSink
+  | otherwise = case st.auditionSel, st.midiOut of
+      AuditionOff, _ -> Nothing
+      AuditionBrowser, _ -> Just Sound.synthSink
+      _, Just out -> Just (Sound.midiSink out)
+      _, Nothing -> Just Sound.synthSink
+
+-- | Where the page's own performance sounds: Vetula's synth while the page
+-- | plays (Solo); nothing while the rig does, or nothing is armed.
+perfSink :: State -> Maybe Sound.Sink
+perfSink st = if st.authority == Local then Just Sound.synthSink else Nothing
 
 -- | A chord's notes as the current style plays them. An arpeggio climbs, and
 -- | each note rings on to the chord's end, as under a held pedal.
-styledNotes :: AuditionStyle -> Array Int -> Array Voice.Note
+styledNotes :: AuditionStyle -> Array Int -> Array Geode.Note
 styledNotes sty notes = case sty of
   StyleBlock -> map (\n -> { note: n, velocity: 92, delayMs: 0.0, durMs: 900.0 }) notes
   StyleArp ->
@@ -3889,12 +3907,12 @@ driveCaptureReplay = do
     -- Each event sits at phase `off` in the loop, so it sounds at
     -- loopStartMs + off + k·loopLenMs; take the first k past the watermark and
     -- queue it if it lands inside this frame's window (≤ one hit per event).
-    for_ st.midiOut \out -> liftEffect $ for_ ps.events \e -> do
+    for_ (previewSink st) \out -> liftEffect $ for_ ps.events \e -> do
       let off = e.fireUnixMicros / 1000.0
           k = ceil ((ps.scheduledUntilMs - ps.loopStartMs - off) / loopLenMs)
           atMs = ps.loopStartMs + off + toNumber k * loopLenMs
       when (atMs > ps.scheduledUntilMs && atMs <= horizon) $
-        Midi.scheduleNoteAtMs out
+        out.noteAtMs
           { channel: Routing.toWire e.headIdx
           , note: e.pitch, velocity: e.vel, atMs, durMs: e.gateMs }
     H.modify_ \s -> case s.capture.playing of
@@ -3936,16 +3954,15 @@ hushCapture :: forall o m. MonadAff m => H.HalogenM State Action Slots o m Unit
 hushCapture = do
   st <- H.get
   for_ st.capture.playing \ps ->
-    for_ st.midiOut \out -> liftEffect $
-      for_ (nub (map _.headIdx ps.events)) \ch ->
-        Midi.sendCC out { channel: Routing.toWire ch, controller: 123, value: 0 }
+    for_ (previewSink st) \out -> liftEffect $
+      out.silence (nub (map (Routing.toWire <<< _.headIdx) ps.events))
 
 auditionClip :: forall o m. MonadAff m => MidiClip -> H.HalogenM State Action Slots o m Unit
 auditionClip clip = do
   st <- H.get
-  for_ st.midiOut \out ->
+  for_ (previewSink st) \out ->
     liftEffect $ for_ clip.events \e ->
-      Midi.scheduleNote out
+      out.note
         { channel: Routing.odonusHeadChannel e.headIdx
         , note: e.pitch
         , velocity: e.vel
@@ -4479,22 +4496,22 @@ soundControls st =
   [ barGroup ink
       [ barBtn ink (st.style == StyleBlock) "block" "previews strike the chord (key 1)" (SetStyle StyleBlock)
       , barBtn ink (st.style == StyleArp) "arpeggio" "previews roll the chord (key 2)" (SetStyle StyleArp) ]
-  , barGroup ink
-      [ barBtn ink (st.auditionSel /= AuditionOff) ("\x266a " <> soundValue st.auditionSel)
-          ("where previews sound (" <> st.midiName <> ") \x00b7 click: browser \x2192 continuo \x2192 MIDI \x2192 off") CycleSound ]
   ]
-    -- the browser's voice, only while previews sound there
-    <> (if st.auditionSel == AuditionBrowser then
+    -- in Atlantis, where previews sound: the synth, a MIDI port, or off
+    <> (if st.authority /= Rig then []
+        else [ barGroup ink
+                 [ barBtn ink (st.auditionSel /= AuditionOff) ("\x266a " <> soundValue st.auditionSel)
+                     ("where previews sound (" <> st.midiName <> ") \x00b7 click for the next") CycleSound ] ])
+    -- Vetula's synth: in Solo the only sound, in Atlantis while previews go to it
+    <> (if st.authority == Rig && st.auditionSel /= AuditionBrowser then []
+        else
           [ barGroup ink
               ( [ voiceSelect ink st ]
-                  <> case st.browserVoice of
-                    Voice.Geode g ->
-                      [ HH.a [ HP.href ("cenote.html#" <> g.name), HP.target "cenote"
-                             , HP.title ("the knobs, envelopes and LFOs of " <> g.name <> ", in Cenote")
-                             , HP.style ("padding: 4px 10px; font-size: 12px; text-decoration: none; " <> (if ink then "color: #111111;" else "color: #5a5240;")) ]
-                          [ HH.text "tweak" ] ]
-                    Voice.Piano -> [] ) ]
-        else [])
+                  <> (if Web.onTheWeb then []
+                      else [ HH.a [ HP.href "cenote.html#vetula", HP.target "cenote"
+                                  , HP.title "the knobs, envelopes and LFOs of Vetula's synth, in Cenote"
+                                  , HP.style ("padding: 4px 10px; font-size: 12px; text-decoration: none; " <> (if ink then "color: #111111;" else "color: #5a5240;")) ]
+                               [ HH.text "tweak" ] ]) ) ])
   where
   -- on the score, its engraving ink (CR-15)
   ink = onScore st.stage
@@ -4525,13 +4542,12 @@ barGroup :: forall m. Boolean -> Array (H.ComponentHTML Action Slots m) -> H.Com
 barGroup ink = HH.div [ HP.style ("display: flex; border-radius: 5px; overflow: hidden; box-shadow: 0 1px 2px #0000000d; "
                                     <> (if ink then "border: 1px solid #111111; background: #ffffff;" else "border: 1px solid #d8cfb6; background: #fbf8f0;")) ]
 
--- | The sound menu: the piano, Vetula's own synth on each preset (pads
--- | first), the other synths (AC, 2026-12-14; was a button cycling through
--- | the piano and every synth).
+-- | The sound menu: Vetula's synth on each preset, Opal alone in Solo
+-- | (`Vetula.Sound`; AC, 2026-12-14).
 voiceSelect :: forall m. Boolean -> State -> H.ComponentHTML Action Slots m
 voiceSelect ink st =
   HH.select
-    [ HP.title ("the browser's voice: " <> Voice.voiceTitle st.browserVoice)
+    [ HP.title "Vetula's sound: its synth, on a preset"
     , HE.onValueChange ChooseVoice
     , HP.style ("border: none; padding: 4px 8px; font-size: 12px; cursor: pointer; font-family: inherit; "
                  <> (if ink then "background: #ffffff; color: #111111;" else "background: #fbf8f0; color: #5a5240;")) ]

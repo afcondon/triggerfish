@@ -698,6 +698,8 @@ close l = case l.rack of
   Ready modules
     | isParts l.synth.firmware -> for_ (Array.head modules) \m ->
         for_ (Array.mapWithIndex Tuple l.lastPitch) \(Tuple i p) -> m.noteOffPart (i + 1) p Now
+    -- one module keeping many notes (Opal): every note it was given
+    | ownsVoices l.synth.firmware -> for_ (Array.head modules) \m -> for_ l.lastPitch \p -> m.noteOff p Now
     | otherwise -> for_ (Array.zip modules l.lastPitch) \(Tuple m p) -> m.noteOff p Now
   _ -> pure unit
 

@@ -4,7 +4,9 @@
 -- | - Odonus: one `obsidian-parts` synth, a part per head, so the four heads
 -- |   are four mono voices, a string quartet; its four outputs are the
 -- |   mixer's odonus 1-4.
--- | - Vetula: an eight-voice Obsidian on a pad, for held chords.
+-- | - Vetula: Opal, Rings' string machine with a voice and an envelope for
+-- |   every note, for chords and previews (AC, 2026-12-14: "Vetula just gets
+-- |   Opal as its synth and that's that").
 -- | - Balistes: the sixteen-pad kit.
 -- |
 -- | The synths are named for the machines, so the mixer and the routing
@@ -52,17 +54,17 @@ machineName = case _ of
   Vetula -> "vetula"
   Balistes -> "balistes"
 
--- | The pad Vetula starts on.
-vetulaPad :: String
-vetulaPad = "pad: warm"
+-- | The sound Vetula starts on.
+vetulaSound :: String
+vetulaSound = "strings"
 
 synthFor :: Machine -> Synth
 synthFor m = case m of
   Odonus -> Synth.newSynth (machineName m) ObsidianParts
   Balistes -> Synth.newSynth (machineName m) ObsidianKit
   Vetula ->
-    let s = (Synth.newSynth (machineName m) Obsidian) { voices = 8 }
-    in maybe s (\p -> onSound (Presets.presetSound p) s) (Presets.lookup Obsidian vetulaPad Presets.defaults)
+    let s = Synth.newSynth (machineName m) Opal
+    in maybe s (\p -> onSound (Presets.presetSound p) s) (Presets.lookup Opal vetulaSound Presets.defaults)
 
 defaults :: Array Synth
 defaults = map synthFor [ Odonus, Vetula, Balistes ]
@@ -90,7 +92,8 @@ shelf m f lib =
   where
   isPad p = String.indexOf (Pattern "pad") (String.toLower p.name) == Just 0
   onShelf = case _ of
-    Vetula -> isPad
+    -- every Opal sound is a pad; on Obsidian, the pads
+    Vetula -> if f == Opal then const true else isPad
     Odonus -> not <<< isPad
     Balistes -> const true
 

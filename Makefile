@@ -51,9 +51,24 @@ static-apps: gpl-free
 	  cp public/$$f.html $$d/index.html; \
 	  perl -0pi -e 's#<head>#<head>\n  <!-- the web build: reach for nothing on the visitor machine unasked (Triggerfish.Web) -->\n  <script>window.TRIGGERFISH_WEB = true;</script>#' $$d/index.html; \
 	  cp public/halogen-widgets.css public/favicon.svg $$d/; \
+	  $(MAKE) --no-print-directory static-geode GEODE_TO=$$d/geode || exit 1; \
 	  node scripts/stamp.mjs $$d/index.html || exit 1; \
 	  echo "✓ $$d"; \
 	done
+
+# Geode's distribution (geode-web's web/, every file its version.json lists,
+# and the two it imports from), at /geode/ on a static site, where the page
+# loads its synths (Triggerfish.Geode's `distribution`): each machine plays
+# its own synth there as at home (AC, 2026-12-14). All MIT.
+GEODE = ../../geode-web/web
+.PHONY: static-geode
+static-geode:
+	@test -n "$(GEODE_TO)" || { echo "✗ static-geode needs GEODE_TO"; exit 1; }
+	@rm -rf $(GEODE_TO) && mkdir -p $(GEODE_TO)/wasm
+	@cp $(GEODE)/version.json $(GEODE)/geode.js $(GEODE_TO)/
+	@node -e 'const v=require(process.argv[1]); for (const f of v.files) console.log(f)' $(abspath $(GEODE))/version.json \
+	  | while read f; do cp $(GEODE)/$$f $(GEODE_TO)/$$f || exit 1; done
+	@echo "  ✓ geode $$(node -p 'require(process.argv[1]).version' $(abspath $(GEODE))/version.json) → $(GEODE_TO)"
 
 static-apex:
 	@# the apex, trigger-fish.app: the Gazette, its two playable machines
