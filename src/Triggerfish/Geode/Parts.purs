@@ -20,6 +20,11 @@ module Triggerfish.Geode.Parts
   , moduleJacks
   , partPanels
   , partOfSource
+  , outputs
+  , defaultOut
+  , outOf
+  , buses
+  , busOf
   ) where
 
 import Prelude
@@ -95,8 +100,14 @@ withViews chosen edit xs =
 -- | synth); only `soundParams` reach the module.
 modulePatch :: Synth -> Patch
 modulePatch s
-  | isParts s.firmware = Object.union (Object.fromFoldable (Array.concat (Array.mapWithIndex partSound s.parts))) s.patch
+  | isParts s.firmware =
+      Object.union (Object.fromFoldable (Array.concat (Array.mapWithIndex partSound s.parts)))
+        (Object.union s.patch defaultOuts)
   | otherwise = s.patch
+
+-- | Every part on its default output (`defaultOut`), under the synth's own.
+defaultOuts :: Patch
+defaultOuts = Object.fromFoldable (Array.range 1 partCount <#> \n -> Tuple (paramName n "out") (toNumber (defaultOut n)))
 
 -- | Part `i` (from 0)'s sound, by the module's names.
 partSound :: Int -> Part -> Array (Tuple String Number)
@@ -122,3 +133,30 @@ partOfSource :: Maybe Int -> Int
 partOfSource = case _ of
   Just head | head >= 0 && head < partCount -> head + 1
   _ -> 1
+
+-- | geode-web's parts module has four stereo outputs, and Triggerfish gives
+-- | each a bus, so each is a strip in the mixer with its own level and sends
+-- | (AC, 2026-12-14: keep the bass out of the reverb).
+outputs :: Int
+outputs = 4
+
+-- | Where a part sounds until it is told otherwise: parts 1 to 4 on outputs
+-- | 1 to 4 (from 0, as the module counts them), so Odonus's four heads each
+-- | have a strip; 5 to 8 share them again.
+defaultOut :: Int -> Int
+defaultOut n = (n - 1) `mod` outputs
+
+-- | The output part `n` sounds on, from 0.
+outOf :: Synth -> Int -> Int
+outOf s n = maybe (defaultOut n) round (Object.lookup (paramName n "out") s.patch)
+
+-- | A synth's buses in the mix, by name: one, under the synth's own name; a
+-- | parts synth's four, `name/1` to `name/4`.
+buses :: Synth -> Array String
+buses s
+  | isParts s.firmware = Array.range 0 (outputs - 1) <#> busOf s.name
+  | otherwise = [ s.name ]
+
+-- | The bus a parts synth's output `k` (from 0) sounds into.
+busOf :: String -> Int -> String
+busOf name k = name <> "/" <> show (k + 1)

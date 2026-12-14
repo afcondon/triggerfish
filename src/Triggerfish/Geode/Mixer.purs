@@ -28,12 +28,14 @@ import Data.Number as Number
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
 import Halogen.HTML.Properties as HP
-import Triggerfish.Geode.Firmware (firmwareLabel)
+import Triggerfish.Geode.Firmware (firmwareLabel, isParts)
+import Triggerfish.Geode.Parts as Parts
+import Data.String as String
 import Foreign.Object as Object
 import Triggerfish.Geode.Mix (Mix, MeterFrame, MixEdit(..), Send(..), allSends, dbOfGain, effectKey, effectLabel, hostOwnedEffectParams, maxDb, minDb, returnOf, sendKey, sendLabel, sendOf, strip)
 import Triggerfish.Geode.Panels (Panels, ParamSpec, paramsNamed)
 import Triggerfish.Geode.Rack as Rack
-import Triggerfish.Geode.Synth (Synth)
+import Triggerfish.Geode.Synth (Synth, partCount)
 
 -- | A page's last meter frame, and when it came (ms).
 type Heard = { frame :: MeterFrame, at :: Number }
@@ -59,7 +61,7 @@ view env =
                 [ HH.text "Each synth's level, on top of 12 dB of headroom and a trim by its pool (1/√voices, so a chord on four voices is not four times as loud), and its sends to the reverb and the delay, taken after its fader. Each effect hears its sends in mono and returns in stereo, wet only, into the master; the delay's return can also send its echoes into the reverb. Then a limiter before the speakers. Every page that plays Geode follows these as you move them; its meters show here while it sounds." ]
             , HH.table [ cls "sheet" ]
                 [ HH.thead_ [ HH.tr_ (map (\h -> HH.th_ [ HH.text h ]) ([ "synth", "level", "", "" ] <> map (\b -> "→ " <> sendLabel b) allSends <> [ "meter" ])) ]
-                , HH.tbody_ (map synthRow env.synths <> map returnRow allSends <> [ masterRow ])
+                , HH.tbody_ (Array.concatMap synthRows env.synths <> map returnRow allSends <> [ masterRow ])
                 ]
             , effects { mix: env.mix, panels: env.panels, onEdit: env.onEdit }
             , HH.div [ cls "geode-pages" ] pages
@@ -69,15 +71,24 @@ view env =
   fresh = Array.filter (\h -> env.now - h.at < 2000.0) env.heard
   peakIn which name = fromMaybe 0.0 (maximum (Array.concatMap (\h -> map _.peak (Array.filter (\x -> x.name == name) (which h.frame))) fresh))
   peakOf = peakIn _.synths
-  synthRow s =
-    let st = strip s.name env.mix
+  -- a synth's strip; a parts synth's four, one per output, each with the
+  -- parts it carries
+  synthRows s
+    | isParts s.firmware = Array.range 0 (Parts.outputs - 1) <#> \k ->
+        let on = Array.filter (\n -> Parts.outOf s n == k) (Array.range 1 partCount)
+        in busRow (Parts.busOf s.name k)
+             (s.name <> " · out " <> show (k + 1))
+             ("output " <> show (k + 1) <> " of " <> s.name <> ": " <> (if Array.null on then "no part" else "part" <> (if Array.length on > 1 then "s " else " ") <> String.joinWith ", " (map show on)))
+    | otherwise = [ busRow s.name s.name (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ]
+  busRow name label title =
+    let st = strip name env.mix
     in HH.tr [ cls (if st.mute then "muted" else "") ]
-         ([ HH.th [ HP.title (firmwareLabel s.firmware <> ", " <> show s.voices <> " voices") ] [ HH.text s.name ]
-         , HH.td_ [ fader st.levelDb (env.onEdit <<< SetLevel s.name) ]
+         ([ HH.th [ HP.title title ] [ HH.text label ]
+         , HH.td_ [ fader st.levelDb (env.onEdit <<< SetLevel name) ]
          , HH.td [ cls "db" ] [ HH.text (dbText st.levelDb) ]
-         , HH.td_ [ HH.button [ cls (if st.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleMute s.name) ] [ HH.text (if st.mute then "muted" else "mute") ]
-                  , HH.button [ HE.onClick \_ -> env.onEdit (SetLevel s.name 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
-         ] <> map (sendCell s.name (\b -> sendOf b st)) allSends <> [ HH.td_ [ meter (peakOf s.name) ] ])
+         , HH.td_ [ HH.button [ cls (if st.mute then "on" else ""), HE.onClick \_ -> env.onEdit (ToggleMute name) ] [ HH.text (if st.mute then "muted" else "mute") ]
+                  , HH.button [ HE.onClick \_ -> env.onEdit (SetLevel name 0.0), HP.title "back to 0 dB" ] [ HH.text "0 dB" ] ]
+         ] <> map (sendCell name (\b -> sendOf b st)) allSends <> [ HH.td_ [ meter (peakOf name) ] ])
   sendCell name level b =
     let db = level b
     in HH.td [ cls "send" ]

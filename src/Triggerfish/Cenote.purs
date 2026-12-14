@@ -18,7 +18,7 @@ import Prelude
 import Data.Array (filter, findIndex, mapWithIndex, null, range, (!!))
 import Data.Array as Array
 import Data.Foldable (foldl, for_)
-import Data.Int (round)
+import Data.Int (round, toNumber)
 import Effect (Effect)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Effect.Aff (Milliseconds(..), attempt, delay)
@@ -710,7 +710,11 @@ partStrip st s =
           ( [ "level", "pan", "out" ] >>= \p -> case place p of
               Nothing -> []
               Just spec ->
-                let value = Object.lookup spec.name s.patch
+                -- a part's output has a default of its own (`Parts.defaultOut`),
+                -- which is the strip it sounds on: shown, not "default"
+                let value = case p of
+                      "out" -> Just (toNumber (Parts.outOf s chosen))
+                      _ -> Object.lookup spec.name s.patch
                 in [ HH.label_
                        [ HH.span [ cls "field" ] [ HH.text p ]
                        , Rack.control spec value (\v -> EditWhole (SetParam s.name spec.name v))

@@ -6,6 +6,7 @@ import Prelude
 
 import Data.Array (catMaybes, length, (!!))
 import Data.Array as Array
+import Data.String as String
 import Data.Map as Map
 import Data.Maybe (Maybe(..), isJust, isNothing)
 import Data.Tuple (Tuple(..))
@@ -94,7 +95,15 @@ runCenoteTests = do
     (map (\q -> map _.preset (q.parts !! 1)) (Array.head chose) == Just (Just (Just "tine"))
       && map (Presets.edited olib <<< Parts.view 2) chose == [ false ])
   assert' "the module hears a part's sound under its prefix, and none of Obsidian it lacks"
-    (map (Object.keys <<< Parts.modulePatch) chose == [ [ "part2.bank", "part2.timbre" ] ])
+    (map (Array.filter (\k -> not (String.contains (String.Pattern ".out") k)) <<< Object.keys <<< Parts.modulePatch) chose == [ [ "part2.bank", "part2.timbre" ] ])
+  assert' "parts 1 to 4 sound on outputs 1 to 4 by default, 5 to 8 on them again"
+    (map (Parts.outOf quartet) [ 1, 2, 3, 4, 5, 8 ] == [ 0, 1, 2, 3, 0, 3 ]
+      && Object.lookup "part3.out" (Parts.modulePatch quartet) == Just 2.0)
+  assert' "a part sent elsewhere sounds there, and the module is told"
+    (let moved = quartet { patch = Object.singleton "part3.out" 0.0 }
+     in Parts.outOf moved 3 == 0 && Object.lookup "part3.out" (Parts.modulePatch moved) == Just 0.0)
+  assert' "a parts synth has a bus per output; any other synth one, by its name"
+    (Parts.buses quartet == [ "q/1", "q/2", "q/3", "q/4" ] && Parts.buses other == [ "obsidian" ])
   assert' "a part's voices are the synth's patch, at most four"
     (map (Object.lookup "part2.voices" <<< _.patch) (Parts.withViews (const 2) (applyEdit (SetVoices "q" 7)) [ quartet ]) == [ Just 4.0 ])
   let jackedPart = Parts.withViews (const 4) (applyEdit (SetJack "q" "morph" (Just { source: FromLfo 0, amount: 0.5 }))) [ quartet ]

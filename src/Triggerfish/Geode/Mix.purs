@@ -85,6 +85,7 @@ module Triggerfish.Geode.Mix
   , attachEffect
   , hasEffect
   , connect
+  , connectOutput
   , startMeters
   , onMeters
   , dbOfGain
@@ -327,6 +328,7 @@ foreign import setDelayToReverbImpl :: Master -> Number -> Effect Unit
 setDelayToReverb :: Master -> Number -> Effect Unit
 setDelayToReverb = setDelayToReverbImpl
 foreign import connectImpl :: forall p. Instrument p -> Bus -> Effect Unit
+foreign import connectOutputImpl :: forall p. Instrument p -> Int -> Bus -> Effect Unit
 foreign import startMetersImpl :: Master -> Effect Unit
 
 -- | Make a page's master, on the speakers, with the limiter in.
@@ -373,6 +375,11 @@ setTempo = setTempoImpl
 -- | Sound a module into a bus (in place of `Geode.Audio.toSpeakers`).
 connect :: forall p. Instrument p -> Bus -> Effect Unit
 connect = connectImpl
+
+-- | Sound one output of a module (from 0) into a bus: a parts synth's
+-- | outputs each have a strip of their own.
+connectOutput :: forall p. Instrument p -> Int -> Bus -> Effect Unit
+connectOutput = connectOutputImpl
 
 -- | Start reporting this page's meters, ten times a second while it sounds.
 startMeters :: Master -> Effect Unit

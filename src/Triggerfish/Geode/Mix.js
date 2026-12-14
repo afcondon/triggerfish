@@ -197,6 +197,12 @@ export const setSendGainImpl = (master) => (bus) => (key) => (g) => () => glide(
 // Every output the module has: one for most firmwares, four for a kit, whose
 // pads each choose one. All into the synth's one bus for now, so the whole
 // kit is heard whichever outputs its pads are on.
+// One output of a module into a bus: a parts synth's four, each its own
+// strip, so each can have its own sends.
+export const connectOutputImpl = (instrument) => (k) => (bus) => () => {
+  if (k < instrument.node.numberOfOutputs) instrument.node.connect(bus.gain, k);
+};
+
 export const connectImpl = (instrument) => (bus) => () => {
   for (let k = 0; k < instrument.node.numberOfOutputs; k++) instrument.node.connect(bus.gain, k);
 };

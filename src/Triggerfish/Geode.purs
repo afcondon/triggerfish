@@ -268,10 +268,10 @@ applyMix = Ref.read state.master >>= traverse_ \m -> do
   Mix.setMasterGain m (Mix.masterGain mix)
   Mix.setLimiter m mix.limiter
   live <- Ref.read state.live
-  for_ live \l -> do
-    b <- Mix.bus m l.synth.name
-    Mix.setBusGain m b (Mix.busGain mix { name: l.synth.name, voices: l.synth.voices })
-    for_ Mix.allSends \send -> Mix.setSendGain m b send (Mix.sendGain mix l.synth.name send)
+  for_ live \l -> for_ (Parts.buses l.synth) \name -> do
+    b <- Mix.bus m name
+    Mix.setBusGain m b (Mix.busGain mix { name, voices: l.synth.voices })
+    for_ Mix.allSends \send -> Mix.setSendGain m b send (Mix.sendGain mix name send)
   Mix.setDelayToReverb m (Mix.delayToReverbGain mix)
   for_ Mix.allSends \send -> do
     Mix.setReturnGain m send (Mix.returnGain mix send)
@@ -430,8 +430,10 @@ load ctx s = case s.firmware of
       for_ (realise s.firmware).setup \(Tuple param v) -> m.set param v Now
       applyPatch s m
     liftEffect do
-      b <- master >>= \mm -> Mix.bus mm s.name
-      Mix.connect i b
+      mm <- master
+      if isParts s.firmware then
+        for_ (Array.range 0 (Parts.outputs - 1)) \k -> Mix.bus mm (Parts.busOf s.name k) >>= Mix.connectOutput i k
+      else Mix.bus mm s.name >>= Mix.connect i
       applyMix
     pure m
 
