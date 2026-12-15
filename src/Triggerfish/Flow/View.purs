@@ -246,33 +246,60 @@ chartOf on hot live f =
     Nothing -> map (rankIn order) (ours sn)
   -- the columns after the engine follow their wiring (Flow.Order)
   order = orderOf f
-  -- The Geode band, moved down as a block below everything else, so it reads
-  -- as a band rather than as the last node in each column. Its nodes move,
-  -- and so does every line's end at one of them.
-  laid = bandBelow raw
+  -- The Geode band, moved down as a block below what stands in its own
+  -- columns (the rig's engine and instruments, installed), so it reads as a
+  -- band rather than as the last node in each column. The machines and the
+  -- page, to its left, it need not clear: a machine column made tall by a
+  -- machine opened into its voices would drop it to the foot of the chart.
+  laid = bandBelow (roomForHeads raw)
   bandBelow l =
     let
       isBand sn = maybe false (inBand <<< _.id) (ours sn)
-      above = map _.y1 (filter (not <<< isBand) l.nodes) <> map _.y1 l.waypoints
-      bandTop = Array.head (Array.sort (map _.y0 (filter isBand l.nodes)))
+      bandNodes = filter isBand l.nodes
+      bandLeft = foldl min width (map _.x0 bandNodes)
+      above = map _.y1 (filter (\sn -> not (isBand sn) && sn.x1 > bandLeft) (l.nodes <> l.waypoints))
+      bandTop = Array.head (Array.sort (map _.y0 bandNodes))
       dy = case bandTop, Array.last (Array.sort above) of
         Just t, Just b -> max 0.0 (b + 56.0 - t)
         _, _ -> 0.0
-      moved = Set.fromFoldable (map _.index (filter isBand l.nodes))
-      down sn = if isBand sn then sn { y0 = sn.y0 + dy, y1 = sn.y1 + dy } else sn
-      seg sg = sg { y0 = if Set.member sg.sourceIndex moved then sg.y0 + dy else sg.y0
-                  , y1 = if Set.member sg.targetIndex moved then sg.y1 + dy else sg.y1 }
     in
-      if dy == 0.0 then l
-      else l { nodes = map down l.nodes, routes = map (\rt -> rt { segments = map seg rt.segments }) l.routes }
+      shifted (Map.fromFoldable (map (\sn -> sn.index /\ dy) (filter (const (dy > 0.0)) bandNodes))) l
+  -- A machine opened into its voices wears its fish and name 22 above the
+  -- first of them, and the row above has its subtitle under its bar. In its
+  -- column, the first voice and everything under it move down until both
+  -- fit: room made where it is needed, not as padding between every row.
+  headRoom = 56.0
+  roomForHeads l =
+    let
+      firsts = Set.fromFoldable (mapMaybe (\m -> _.index <$> Array.head (Array.sortWith _.y0 (filter (voiceOf m) l.nodes))) openMachines)
+      layers = nub (map _.layer (filter (\sn -> Set.member sn.index firsts) l.nodes))
+      inLayer k = Array.sortWith _.y0 (filter (\sn -> sn.layer == k) (l.nodes <> l.waypoints))
+      step acc sn =
+        let
+          gap = maybe headRoom (\b -> sn.y0 - b) acc.prev
+          dy = acc.dy + (if Set.member sn.index firsts && isJust acc.prev then max 0.0 (headRoom - gap) else 0.0)
+        in { dy, prev: Just sn.y1, out: acc.out <> [ sn.index /\ dy ] }
+      dys = Array.concatMap (\k -> (foldl step { dy: 0.0, prev: Nothing, out: [] } (inLayer k)).out) layers
+    in
+      shifted (Map.fromFoldable (filter (\(_ /\ d) -> d > 0.0) dys)) l
+  -- one of machine m's voices (its `src:` nodes)
+  voiceOf m sn = maybe false (\nd -> nd.machine == Just m && isJust (String.stripPrefix (String.Pattern "src:") nd.id)) (ours sn)
+  -- Nodes and waypoints moved down, each by its own amount, and every line's
+  -- ends with them.
+  shifted dys l =
+    let
+      by i = fromMaybe 0.0 (Map.lookup i dys)
+      down sn = sn { y0 = sn.y0 + by sn.index, y1 = sn.y1 + by sn.index }
+      seg sg = sg { y0 = sg.y0 + by sg.sourceIndex, y1 = sg.y1 + by sg.targetIndex }
+    in
+      if Map.isEmpty dys then l
+      else l { nodes = map down l.nodes, waypoints = map down l.waypoints, routes = map (\rt -> rt { segments = map seg rt.segments }) l.routes }
   raw = computeLayoutWithLanes wants
     (map (\l -> { s: l.from, t: l.to, v: widthOf l }) f.links)
     (defaultSankeyConfig width h)
       { nodeWidth = 5.0
-      -- a machine opened into its voices has its fish and name 22 above the
-      -- first of them (its fish reaches 38 above), and the row above has its
-      -- subtitle under its bar: room for both
-      , nodePadding = if xray then 46.0 else if Array.null openMachines then 20.0 else 56.0
+      -- (an opened machine's head gets its room after: `roomForHeads`)
+      , nodePadding = if xray then 46.0 else 20.0
       , extent = { x0: left, y0: 48.0 + band + fedRoom, x1: rightEdge, y1: h - 40.0 }
       , nodeLayer = layerOf f
       , nodeSort = Just (comparing rankOf)
@@ -534,7 +561,7 @@ chartOf on hot live f =
   -- A machine opened into its voices: its fish (still its play and stop)
   -- and its name over the first of them; hovered, all its ribbons light.
   openHeads = openMachines # mapMaybe \m -> do
-    sn <- Array.head (Array.sortWith _.y0 (filter (\x -> maybe false (\nd -> nd.machine == Just m && isJust (String.stripPrefix (String.Pattern "src:") nd.id)) (ours x)) laid.nodes))
+    sn <- Array.head (Array.sortWith _.y0 (filter (voiceOf m) laid.nodes))
     let name = maybe m _.name (dockOf m)
         y = sn.y0 - 22.0
     pure $ svg "g"
