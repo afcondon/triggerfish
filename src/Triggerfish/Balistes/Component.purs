@@ -332,7 +332,8 @@ handleAction = case _ of
     _ <- H.subscribe $ HQE.eventListener KET.keyup (Window.toEventTarget win) (Just <<< RytmKeyUp)
     { emitter: midiE, listener: midiL } <- liftEffect HS.create
     _ <- H.subscribe midiE
-    liftEffect $ Midi.requestAccess \maccess -> case maccess of
+    -- the web build plays only its own synth: it never asks for MIDI
+    unless Web.onTheWeb $ liftEffect $ Midi.requestAccess \maccess -> case maccess of
       Just access -> do
         outs <- RO.openAll access
         names <- Midi.outputNames access
@@ -1409,9 +1410,7 @@ navBar s =
         <> "background:linear-gradient(#cdc7b6,#c4bead);border-bottom:1px solid #00000014" ]
     ( [ HH.div [ style "flex:1 1 auto;min-width:8px" ] []
       , navReadout ("bar " <> show s.clockBar <> " · " <> pad2 (s.playStep + 1) <> "/32")
-      , navReadout (routingHealth s)
-      , navReadout s.midiName
-      ] )
+      ] <> (if Web.onTheWeb then [] else [ navReadout (routingHealth s), navReadout s.midiName ]) )
 
 -- | **One live glyph per BAND, three visible at all times** (AC, 2026-08-07).
 -- |

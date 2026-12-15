@@ -62,7 +62,7 @@ static-apps: gpl-free
 # (the tab bus, Odonus following Vetula's harmony), which separate subdomains
 # never can. One Geode distribution serves them all. Beside the apex's own
 # index.html (the landing page) and the Gazette, which this leaves alone.
-SOLO = Dashboard:dashboard Vetula:vetula Odonus:odonus Melichthys:melichthys Cenote:cenote
+SOLO = Dashboard:dashboard Vetula:vetula Odonus:odonus Melichthys:melichthys Balistes:balistes Cenote:cenote
 SOLO_TO = $(SITES)/triggerfish
 .PHONY: static-solo
 static-solo: gpl-free
@@ -95,7 +95,7 @@ static-apex:
 	@# the apex, trigger-fish.app: the Gazette, its machines beside it
 	@# (`static-solo`) and the rest pointed at the installed rig
 	@a=$(SITES)/triggerfish; mkdir -p $$a/img; \
-	  sed -e 's#href="\(balistes.html\|selene.html\|/limulus/\|/conspicillum/\|/quadrat.html\)"#href="index.html\#installed"#g' \
+	  sed -e 's#href="\(selene.html\|/limulus/\|/conspicillum/\|/quadrat.html\)"#href="index.html\#installed"#g' \
 	      public/about.html > $$a/gazette.html; \
 	  cp public/img/verrill-architeuthis-1882.webp public/img/CREDITS.md $$a/img/; \
 	  cp public/favicon.svg $$a/; \

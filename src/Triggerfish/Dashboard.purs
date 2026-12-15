@@ -118,7 +118,7 @@ type Machine =
 -- | make music with no rig.
 machines :: Array Machine
 machines =
-  if Web.onTheWeb then filter (\m -> m.slot `elem` [ "odonus", "vetula", "melichthys" ]) everyMachine
+  if Web.onTheWeb then filter (\m -> m.slot `elem` [ "odonus", "vetula", "melichthys", "balistes" ]) everyMachine
   else everyMachine
 
 everyMachine :: Array Machine
@@ -841,7 +841,7 @@ render st =
               | st.matrix -> routing
               | st.mixerOpen -> Mixer.view { mix: st.mix
                   -- on the web, only the synths of the machines it serves
-                  , synths: if Web.onTheWeb then filter (\g -> g.name /= "balistes") st.synths else st.synths
+                  , synths: st.synths
                   , heard: st.meters, now: st.now, panels: st.geodePanels, onEdit: EditMix, onClose: CloseMixer }
               | otherwise -> flowChart st
         ]
