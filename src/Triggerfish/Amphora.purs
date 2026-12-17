@@ -41,7 +41,7 @@ import Effect.Class (liftEffect)
 import Effect.Exception (error)
 import Hawser.Fetch (Trouble(..), troubleText)
 import Hawser.Fetch as Fetch
-import Hawser.Http (Endpoint(..), Method(..))
+import Hawser.Http (Endpoint, Method(..), endpointMethod)
 
 -- | One recalled artefact: its content hash, the label's display name, the
 -- | payload (canonical text), and the label's tags (extra metadata, e.g.
@@ -75,9 +75,9 @@ foreign import storeBase :: Effect (Nullable String)
 -- | whoever awaits it; a read gives up after 2.5 s and a write after 10.
 -- | On the web build nothing touches the network.
 ask :: forall request reply. Endpoint request reply -> request -> Aff (Either Trouble reply)
-ask described@(Endpoint { method }) request = liftEffect storeBase >>= \found -> case toMaybe found of
+ask described request = liftEffect storeBase >>= \found -> case toMaybe found of
   Nothing -> pure (Left (Unreachable "no Amphora on the web"))
-  Just base -> Fetch.ask { base, timeoutMs: if method == Get then 2500 else 10000 } described request
+  Just base -> Fetch.ask { base, timeoutMs: if endpointMethod described == Get then 2500 else 10000 } described request
 
 -- | The answer, or a rejection that says what went wrong.
 need :: forall a. Either Trouble a -> Aff a
