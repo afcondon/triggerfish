@@ -96,7 +96,7 @@ workspace:
     bosun-protocol:
       path: ../../../ShapedSteer/bosun/protocol
     hawser-fetch:
-      path: ../../../purescript-hylograph-libs/purescript-hawser/fetch
+      path: ../../../purescript-hylograph-libs/purescript-hawser-fetch
     # The controllers: device profiles (the Twister's decoding, lights and
     # press-nudge guard) and the one Web MIDI FFI, shared with PWYF.
     helm:

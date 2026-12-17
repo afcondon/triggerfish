@@ -741,7 +741,7 @@
         "path": "../../../purescript-hylograph-libs/purescript-hawser"
       },
       "hawser-fetch": {
-        "path": "../../../purescript-hylograph-libs/purescript-hawser/fetch"
+        "path": "../../../purescript-hylograph-libs/purescript-hawser-fetch"
       },
       "helm": {
         "path": "../../helm"
@@ -1440,11 +1440,14 @@
       "dependencies": [
         "argonaut-core",
         "arrays",
+        "const",
+        "control",
         "either",
         "foldable-traversable",
         "foreign-object",
         "integers",
         "maybe",
+        "newtype",
         "numbers",
         "prelude",
         "strings",
@@ -1453,13 +1456,11 @@
     },
     "hawser-fetch": {
       "type": "local",
-      "path": "../../../purescript-hylograph-libs/purescript-hawser/fetch",
+      "path": "../../../purescript-hylograph-libs/purescript-hawser-fetch",
       "dependencies": [
         "aff",
         "effect",
         "either",
-        "exceptions",
-        "functions",
         "hawser",
         "prelude"
       ]
