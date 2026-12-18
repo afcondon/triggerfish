@@ -1,0 +1,34 @@
+# Where each repository goes (relative to the Atlantis root, the directory
+# three levels above this checkout), where it comes from on GitHub, the
+# commit known to build with this Triggerfish, its tier, and why it is here.
+#
+# Tiers are cumulative (install/clone.sh --tier):
+#   triggerfish  build the pages and serve them, with the Geode synths: no rig
+#   atlantis     add the engine, Link and MIDI out: the rig without hardware
+#   modular      add the Eurorack side (ES-9, FH-2, the looper): needs that hardware
+#
+# Pins are commits. "-" is this checkout. Refresh with install/pin.sh.
+# path	repo	commit	tier	why
+music/live-coding/triggerfish	afcondon/triggerfish	-	triggerfish	this repository: the pages
+music/harmonia	afcondon/purescript-harmonia	1a687dae68	triggerfish	spago path (Vetula's theory layer)
+music/reef	afcondon/reef	1884aca75b	triggerfish	spago path (the machine engines)
+music/live-coding/binnacle	afcondon/binnacle	6454cae0ba	triggerfish	spago path (Link clock, scheduler)
+music/live-coding/amphora	afcondon/amphora	0bb1dc3af9	triggerfish	spago path (api/); its server keeps the Library drawers
+music/helm	afcondon/helm	f4ac3becc5	triggerfish	spago path (controllers, Web MIDI)
+music/geode-web	afcondon/geode-web	fb88adf39a	triggerfish	spago path (purs/geode-audio); its web/ is served at /geode/
+purescript-hylograph-libs/purescript-hawser	afcondon/purescript-hawser	81ab0483da	triggerfish	spago path
+purescript-hylograph-libs/purescript-hawser-fetch	afcondon/purescript-hawser-fetch	ce5e4a8532	triggerfish	spago path
+ShapedSteer/bosun	afcondon/bosun	364bba4983	triggerfish	spago path (protocol/, the Dashboard's view of /state)
+purescript-halogen-widgets	afcondon/purescript-halogen-widgets	4fd2a34a43	triggerfish	spago path
+purescript-hylograph-libs/purescript-hylograph-layout	afcondon/purescript-hylograph-layout	bdd9cc7232	triggerfish	spago path (the flow chart's Sankey)
+purescript-hylograph-libs/purescript-hylograph-graph	afcondon/purescript-hylograph-graph	d4c0bdfd38	triggerfish	spago path (taken by hylograph-layout)
+static-httpd	afcondon/static-httpd	aad61bf74a	triggerfish	serves public/ and mounts /geode/ on one origin
+music/live-coding/architeuthis	afcondon/architeuthis	f73563797a	atlantis	the engine (BEAM), WebSocket :3012
+music/littorina	afcondon/littorina	c6906bc8ae	atlantis	spago path from architeuthis (Tidal's engine, GPL)
+purescript-backends/purerl-ports	afcondon/purerl-ports	36a69b89b7	atlantis	spago path from architeuthis (st, foreign-object, argonaut-core on the BEAM)
+music/diaphus	afcondon/diaphus	b125d108b3	atlantis	Ableton Link peer and MIDI out (Rust)
+music/live-coding/limulus	afcondon/limulus	e2cf000d39	atlantis	the Tidal text editor, :3036 (optional)
+music/expert-sleepers/es9-daemon	afcondon/es9-daemon	51db0ae173	modular	ES-9 CV/gate (Rust); needs an ES-9
+music/expert-sleepers/fh2-config	afcondon/fh2-config	b73433de39	modular	FH-2 daemon and drum breakout; needs an FH-2
+music/itajara	afcondon/itajara	b78f54d72d	modular	the looper daemon, taken by friends-of-itajara
+music/friends-of-itajara	afcondon/FriendsOfItajara	75818e44e6	modular	Quadrat and Pinakes, :3029, proxied at /quadrat.html

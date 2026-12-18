@@ -11,8 +11,8 @@ rack would make you patch cables and buy modules for:
   direction and phase.
 - **Vetula** builds chord progressions and voicings (pitch content from
   [harmonia](https://github.com/afcondon/purescript-harmonia)).
-- **Balistes** is a Grids-style drum map whose accents come from internal
-  Euclidean rhythms.
+- **Balistes** is a multilane drum machine: rhythms written step by step on
+  the sixteen lanes of one kit, kept and played by name.
 - **Conspicillum** is a grain machine whose scenes are written as one line.
 - **Selene** makes many related signals from one source: LFOs, clocks,
   Euclids, envelopes, random sources and notes, laid across an ES-9 or an FH-2
@@ -38,19 +38,29 @@ Triggerfish is the face. The engines underneath are shared:
 
 ## Building
 
-Needs PureScript 0.15.15, spago and Node 22 (the `.envrc` loads them through
-Nix). `spago.yaml` takes several sibling repos by path, among them reef,
-harmonia, Littorina, binnacle and the Hylograph libraries, so they must be
-checked out at the relative paths it names. The private
-`installing-triggerfish` repo sets all of that up on a new Mac.
+Needs PureScript (`purs` 0.15.x), spago 1.0 and Node 22; `nix develop
+github:afcondon/quartermaster#purescript` gives all three. `spago.yaml` takes
+sibling repositories by path (harmonia, reef, binnacle, amphora's `api/`,
+helm, geode-web, Bosun's `protocol/`, Hawser and several Hylograph
+libraries), so they must be checked out at the relative paths it names.
+**[`install/`](install/README.md) does that**: clone this repository to
+`<root>/music/live-coding/triggerfish`, then
 
 ```sh
-make          # build every page's bundle into public/
+install/clone.sh   # the sibling repositories, at commits known to build with this one
+make               # build every page's bundle into public/
 spago test
 ```
 
+`install/manifest.tsv` lists every repository, the commit it is pinned to, and
+whether Triggerfish alone needs it or only the Atlantis rig does
+(Architeuthis, Diaphus, Limulus, and the Eurorack daemons).
+`install/README.md` goes on to the rig.
+
 Each page has its own bundle, so after changing shared code use `make`, or the
-other pages go stale. Serve `public/` with any static server and open a
+other pages go stale. Serve `public/` with geode-web's `web/` mounted at
+`/geode/` on the same origin, where the pages load the Geode synths
+(`install/rig.sh up` does this with static-httpd on `:3023`), and open a
 machine's page (`odonus.html`, `vetula.html`, ...) or `dashboard.html`.
 
 ## Licence

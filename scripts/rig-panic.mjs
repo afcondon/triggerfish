@@ -42,8 +42,13 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const FH2_REPO = "/Users/afc/work/afc-work/music/expert-sleepers/fh2-config";
+// fh2-config's checkout: $FH2_CONFIG_DIR, else its place in the Atlantis
+// layout (install/manifest.tsv), music/expert-sleepers/fh2-config, found from
+// this script's own place in music/live-coding/triggerfish/scripts.
+const FH2_REPO = process.env.FH2_CONFIG_DIR
+  ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../expert-sleepers/fh2-config");
 const ES9_SOCK = path.join(os.homedir(), ".es9", "control.sock");
 const FH2_SOCK = path.join(os.homedir(), ".fh2", "control.sock");
 
