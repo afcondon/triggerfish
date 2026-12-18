@@ -15,7 +15,7 @@ music/reef	afcondon/reef	fc31a27434	triggerfish	spago path (the machine engines)
 music/live-coding/binnacle	afcondon/binnacle	6454cae0ba	triggerfish	spago path (Link clock, scheduler)
 music/live-coding/amphora	afcondon/amphora	0bb1dc3af9	triggerfish	spago path (api/); its server keeps the Library drawers
 music/helm	afcondon/helm	f4ac3becc5	triggerfish	spago path (controllers, Web MIDI)
-music/geode-web	afcondon/geode-web	dac68beec9	triggerfish	spago path (purs/geode-audio); its web/ is served at /geode/
+music/geode-web	afcondon/geode-web	da9f21cc2c	triggerfish	spago path (purs/geode-audio); its web/ is served at /geode/
 purescript-hylograph-libs/purescript-hawser	afcondon/purescript-hawser	81ab0483da	triggerfish	spago path
 purescript-hylograph-libs/purescript-hawser-fetch	afcondon/purescript-hawser-fetch	ce5e4a8532	triggerfish	spago path
 ShapedSteer/bosun	afcondon/bosun	364bba4983	triggerfish	spago path (protocol/, the Dashboard's view of /state)
