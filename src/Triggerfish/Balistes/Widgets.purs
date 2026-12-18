@@ -1,7 +1,6 @@
--- | Triggerfish.Balistes.Widgets — the Balistes-shared HTML toolkit: the pale
--- | Hainbach panel, the button/readout/stepper primitives, the big knob, the SVG
--- | helpers (`svgRect`/`noteTag`) and the voice colours. Every
--- | `Balistes.View.*` module and `Balistes.Snapshot` render from these, so the
+-- | Triggerfish.Balistes.Widgets — the Balistes-shared HTML toolkit: the
+-- | button/stepper primitives, the SVG helpers (`svgRect`, `laneHead`) and the
+-- | lane colours. The `Balistes.View.*` modules render from these, so the
 -- | look stays consistent and the view modules stay small.
 -- |
 -- | The low-level `style`/`svgEl`/`svgAttr`/`engrave` primitives still come from
@@ -9,20 +8,12 @@
 -- | neutral `Triggerfish.Ui` is a separate, app-wide job. Mirrors the role
 -- | `Odonus.Grid.Widgets` plays for Odonus's own view modules.
 module Triggerfish.Balistes.Widgets
-  ( panel
-  , flatBtn
-  , readout
-  , stepBtn
+  ( stepBtn
   , armBtn
-  , chip
-  , knobRow
-  , bigKnob
   , svgRect
   , laneHead
   , concatMap'
-  , instColor
   , laneColor
-  , ohColor
   ) where
 
 import Prelude
@@ -31,41 +22,9 @@ import Data.Array (concatMap)
 import Halogen as H
 import Halogen.HTML as HH
 import Halogen.HTML.Events as HE
-import Triggerfish.Ui.Style (engrave, style)
+import Triggerfish.Ui.Style (style)
 import Halogen.Widgets.Svg (svgAttr, svgEl, svgOn)
-import Triggerfish.Ui.Knob (knob)
-import Triggerfish.Balistes.Model as M
-import Triggerfish.Balistes.Types (Action(..), DragKind(..), KnobTarget, knobValue, targetRange)
-
--- A pale Hainbach panel (header + body). Scrolls vertically if its content is
--- taller than the viewport (the consolidated CONTROL panel can be).
-panel :: forall m. String -> String -> Array (H.ComponentHTML Action () m) -> H.ComponentHTML Action () m
-panel label widthCss body =
-  HH.div
-    [ style $ widthCss <> ";height:100%;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;"
-        <> "background:linear-gradient(#dcd8c9,#cfcabb);border-left:1px solid #b3ae9c;"
-        <> "padding:18px 16px;display:flex;flex-direction:column" ]
-    ( [ HH.div
-          [ style $ engrave <> ";font-size:14px;letter-spacing:0.16em;color:#3f3c33;"
-              <> "margin-bottom:14px;border-bottom:1px solid #00000018;padding-bottom:6px" ]
-          [ HH.text label ]
-      ] <> body )
-
-flatBtn :: forall m. String -> Action -> H.ComponentHTML Action () m
-flatBtn label act =
-  HH.button
-    [ HE.onClick \_ -> act
-    , style $ "flex:1;padding:8px 0;border:1px solid #a8a392;border-radius:6px;cursor:pointer;"
-        <> "font-family:Georgia,serif;font-size:11px;letter-spacing:0.08em;color:#3f3c33;"
-        <> "background:linear-gradient(#efece1,#ddd9cb)" ]
-    [ HH.text label ]
-
-readout :: forall m. String -> String -> H.ComponentHTML Action () m
-readout label val =
-  HH.div [ style "display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px dotted #0000001a;padding-bottom:3px" ]
-    [ HH.span [ style $ engrave <> ";font-size:9px" ] [ HH.text label ]
-    , HH.span [ style "font-family:'SF Mono',Menlo,monospace;font-size:10px;color:#3f3c33;text-align:right" ] [ HH.text val ]
-    ]
+import Triggerfish.Balistes.Types (Action(..))
 
 -- A small square stepper button (− / +).
 stepBtn :: forall m. String -> Action -> H.ComponentHTML Action () m
@@ -88,38 +47,6 @@ armBtn label active act =
             else "color:#3f3c33;background:linear-gradient(#efece1,#ddd9cb)") ]
     [ HH.text label ]
 
-chip :: forall m. String -> Boolean -> Action -> H.ComponentHTML Action () m
-chip label active act =
-  HH.button
-    [ HE.onClick \_ -> act
-    , style $ "padding:6px 13px;border:1px solid #a8a392;border-radius:6px;cursor:pointer;"
-        <> "font-family:Georgia,serif;font-size:12px;letter-spacing:0.04em;"
-        <> (if active then "color:#1c1a12;background:linear-gradient(#c8a86a,#b8975a)"
-            else "color:#3f3c33;background:linear-gradient(#efece1,#ddd9cb)") ]
-    [ HH.text label ]
-
--- One labelled row of knobs (the left label, then the knobs across).
-knobRow :: forall m. String -> Array (H.ComponentHTML Action () m) -> H.ComponentHTML Action () m
-knobRow label knobs =
-  HH.div [ style "display:flex;align-items:flex-start;gap:8px;margin-bottom:4px" ]
-    [ HH.div [ style $ engrave <> ";font-size:8px;opacity:0.7;width:42px;flex:0 0 auto;padding-top:6px;text-align:right" ]
-        [ HH.text label ]
-    , HH.div [ style "display:flex;gap:2px" ] knobs ]
-
-bigKnob :: forall m. KnobTarget -> String -> String -> M.Balistes -> H.ComponentHTML Action () m
-bigKnob target color label b =
-  let
-    v = knobValue target b
-    r = targetRange target
-  in
-    HH.div [ style "display:flex;flex-direction:column;align-items:center;width:64px" ]
-      [ HH.span [ style $ engrave <> ";font-size:9px;margin-bottom:2px" ] [ HH.text label ]
-      , HH.div [ style "width:50px;height:50px" ]
-          [ knob { cx: 24.0, cy: 24.0, rOuter: 20.0, rInner: 8.0, color, lo: r.lo, hi: r.hi, value: v, ticks: 0 } (StartDrag (DKnob target) v) ]
-      , HH.span [ style "font-family:'SF Mono',Menlo,monospace;font-size:10px;color:#3f3c33;margin-top:2px" ]
-          [ HH.text (show v) ]
-      ]
-
 -- A filled, rounded SVG rect — the cell primitive shared by the fixed grid.
 svgRect :: forall w i. Number -> Number -> Number -> Number -> String -> Number -> HH.HTML w i
 svgRect x0 y0 wid hgt c op =
@@ -131,11 +58,10 @@ svgRect x0 y0 wid hgt c op =
 -- | A lane's head in the gutter: its drum and its number (lanes 1..16, as the
 -- | routing window numbers them; which note an instrument hears is set there),
 -- | on a faint button that plays one hit of `lane` where the routing sends it,
--- | so a drum can be heard before it is programmed (AC, 2026-10-13). Shared by
--- | the Grids heatmap and the fixed grid.
+-- | so a drum can be heard before it is programmed (AC, 2026-10-13).
 -- |
--- | Its M (AC, 2026-10-14) sends `onMute`: the lane's mute, or for the Grids
--- | hat both hats', or with the fill on, the fill's mute of the lane. Lit in
+-- | Its M (AC, 2026-10-14) sends `onMute`: the lane's mute, or with the fill
+-- | on, the fill's mute of the lane. Lit in
 -- | `muteColor` while `muted`.
 laneHead
   :: forall m
@@ -184,12 +110,6 @@ concatMap' xs f = concatMap f xs
 -- Voice colours
 -- ---------------------------------------------------------------------------
 
-instColor :: Int -> String
-instColor = case _ of
-  0 -> "#b04a2f"   -- BD, amber-red
-  1 -> "#5f7d3f"   -- SD, green
-  _ -> "#3f6f8a"   -- HH, steel-blue
-
 -- | Per-lane colour for a fixed rhythm's 16-lane kit, grouped by voice family
 -- | (kick/snare warm, hats cool, toms brown, cymbals gold, perc violet).
 laneColor :: Int -> String
@@ -210,8 +130,3 @@ laneColor = case _ of
   13 -> "#6a5f8a"  -- CW
   14 -> "#7a6f9a"  -- TB
   _ -> "#8a7faa"   -- SH
-
--- | The open hat's teal — distinct from HH steel-blue, so opening cells read as
--- | a different voice in the heatmap.
-ohColor :: String
-ohColor = "#2f8a8a"

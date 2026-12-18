@@ -29,7 +29,7 @@ type Browser = { title :: String, modes :: Boolean, keep :: String, keepTip :: S
 -- | One kept thing. `slot` is the machine's own index for it; `icons` its
 -- | rebus, as the machine draws it (a preset's coloured pair; Vetula's
 -- | session triple in one colour); `tag` what kind it is, shown beside the
--- | name (Balistes's Grids or Rytm); `current` whether it is what the machine
+-- | name (Balistes's Rytm); `current` whether it is what the machine
 -- | has loaded now.
 -- | `section`: the heading it is listed under ("" for none; rows of a
 -- | section are kept together, in the order sections first appear).

@@ -117,9 +117,9 @@ fixedSvg s pat =
     nLanes = length lanes
     cols = pat.steps
     -- The drawing is always sixteen of the old 38-wide cells across, whatever
-    -- the length (AC, 2026-10-14): a bar fills the band as GRIDS's heatmap
-    -- does, and a longer rhythm narrows its cells rather than its rows, so 64
-    -- steps sit at half a Grids cell. Everything else here derives from colW.
+    -- the length (AC, 2026-10-14): a bar fills the band, and a longer rhythm
+    -- narrows its cells rather than its rows, so 64 steps sit at half a
+    -- 32-step cell. Everything else here derives from colW.
     colW = 608.0 / toNumber (max 1 cols)
     rowH = 28.0
     gutter = 34.0                       -- left margin for the lane's head

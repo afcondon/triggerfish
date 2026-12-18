@@ -25,7 +25,7 @@
 -- |   * The glyph fingerprints the SOUND. Renaming no longer changes the content
 -- |     hash, so "identical state ⇒ identical glyph" is finally true for rhythms
 -- |     as the bank always claimed it was.
--- |   * There is one rename path for all three brains.
+-- |   * There is one rename path for every beat.
 -- |
 -- | Verified against all 14 published rhythms: parse → strip → print → parse →
 -- | re-inject reproduces the original text byte-for-byte.

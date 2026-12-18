@@ -1,19 +1,12 @@
 -- | Triggerfish.Balistes.Types — the stable DAG root for the Balistes component:
 -- | the `State` record, the `Action` set, the small closed tag types they lean on
--- | (`Active`, `DragKind`, `KnobTarget`), and the domain constants +
--- | pure vocab (`targetRange`, `knobValue`, `applyKnob`, …).
+-- | (`DragKind`, `Paint`, `ClickMode`), and the domain constants.
 -- |
 -- | This module owns no rendering and no state machine — it's the shared
--- | vocabulary both the view modules (`Balistes.View.*`, `Balistes.Widgets`,
--- | `Balistes.Snapshot`) and the controller (`Balistes.Component`) import, so
+-- | vocabulary both the view modules (`Balistes.View.*`, `Balistes.Widgets`) and the controller (`Balistes.Component`) import, so
 -- | neither imports the other. Mirrors `Odonus.Grid.Types`.
 module Triggerfish.Balistes.Types
-  ( KnobTarget(..)
-  , targetRange
-  , knobValue
-  , applyKnob
-  , Active(..)
-  , ClickMode(..)
+  ( ClickMode(..)
   , DragKind(..)
   , Paint(..)
   , Spot
@@ -30,7 +23,6 @@ module Triggerfish.Balistes.Types
   , gridCfg
   , midiPortName
   , editVel
-  , padId
   ) where
 
 import Prelude
@@ -43,8 +35,6 @@ import Triggerfish.Routing.Model as RM
 import Triggerfish.Routing.Out as RO
 import Binnacle.Scheduler as Scheduler
 import Halogen as H
-import Reef.Balistes.Input as RBI
-import Triggerfish.Balistes.Model as M
 import Reef.Balistes.Pattern as P
 import Triggerfish.Glyph as G
 import Data.Map (Map)
@@ -54,36 +44,6 @@ import Triggerfish.Preset (Preset)
 import Triggerfish.Balistes.TriSnapshot (rhythmOfContent)
 import Triggerfish.Transport (Sounding)
 import Web.Event.Event as E
-
-data KnobTarget = KDens Int | KRand | KPush Int | KOpen
-
--- | The value range each knob spans (so the drag scales correctly per target).
-targetRange :: KnobTarget -> { lo :: Int, hi :: Int }
-targetRange = case _ of
-  KDens _ -> { lo: 0, hi: 255 }
-  KRand -> { lo: 0, hi: 255 }
-  KPush _ -> { lo: -50, hi: 50 }
-  KOpen -> { lo: 0, hi: 255 }
-
-knobValue :: KnobTarget -> M.Balistes -> Int
-knobValue (KDens i) b = M.densityOf i b
-knobValue KRand b = b.randomness
-knobValue (KPush i) b = M.pushOf i b
-knobValue KOpen b = M.openOf b
-
-applyKnob :: KnobTarget -> Int -> M.Balistes -> M.Balistes
-applyKnob (KDens i) v = M.setDensity i v
-applyKnob KRand v = M.setRandomness v
-applyKnob (KPush i) v = M.setPush i v
-applyKnob KOpen v = M.setOpen v
-
--- | What the panel is currently playing — one drum-brain at a time (the tab
--- | bar's projection). `AGrids` is the generative MI-Grids morph engine (owns
--- | the CONTROL column); `AFixed i` is a literal rhythm from the library
--- | (`library !! i`), played verbatim.
-data Active = AGrids | AFixed Int
-
-derive instance eqActive :: Eq Active
 
 -- | What clicking a beat's 2-glyph DOES. AC's ask (2026-08-07), the same shape as
 -- | Vetula's HUNT/PERFORM: one visible switch, one gesture, two intents.
@@ -99,9 +59,9 @@ data ClickMode = Audition | Assemble
 
 derive instance eqClickMode :: Eq ClickMode
 
--- | A document-tracked drag turns a knob or subdivides a Grids cell into
--- | ratchets (`DCell lane step`). One plumbing.
-data DragKind = DKnob KnobTarget | DCell Int Int | DHit Int Int
+-- | A document-tracked drag: a press on a RYTM cell (`DHit lane step`), whose
+-- | meaning waits on the pointer (see `Paint`).
+data DragKind = DHit Int Int
 
 -- | What a press on a RYTM cell turned out to be (AC, 2026-10-14). A press on
 -- | an empty cell paints; on a hit it is `Undecided` until the pointer moves:
@@ -128,18 +88,10 @@ derive instance eqPaint :: Eq Paint
 type Drag = { kind :: DragKind, startY :: Int, startVal :: Int }
 
 type State =
-  { bal :: M.Balistes
-  , sounding :: Sounding       -- the ONE transport value (MISU refactor): Silent | Local | Rig.
+  { sounding :: Sounding       -- the ONE transport value (MISU refactor): Silent | Local | Rig.
                                -- Replaces running/master/audible; `== Rig` also replaces `pushed`
                                -- (the rig voice is running iff we're rig-authoritative).
   , playStep :: Int
-  -- the ABSOLUTE model step the current `bal` will next be played from (Grids
-  -- mode). PushBalistes stamps the handoff with this so the rig holds the pushed
-  -- state until the same step — the Odonus #57 phase-alignment, for Balistes.
-  , nextModelStep :: Int
-  -- tick-tagged gestures awaiting their model step (deferred-on-both lockstep):
-  -- applied in the Step loop when step <= tick.index, on both runtimes.
-  , pending :: Array { step :: Int, input :: RBI.BInput }
   , binnacle :: Maybe Binnacle.Binnacle
   -- The rig's reading of each lane source (POLYTRIG jacks and routes), by
   -- source text: the page reads no Tidal itself (Triggerfish.LaneShapes).
@@ -159,8 +111,7 @@ type State =
   , paint :: Maybe Paint
   , dragSub :: Maybe H.SubscriptionId
   -- the PRESET bank (unified model, docs/DESIGN-scene-modal.md): a growing list,
-  -- each preset a captured playing-state of ANY brain (Mutable / Grids / Tidal)
-  -- rendered to text, anonymous (glyph-only) or named, freely intermixed. Capture
+  -- each preset a rhythm rendered to text, anonymous (glyph-only) or named, freely intermixed. Capture
   -- DEDUPS by content. Capture is the `c` hotkey; recall/star/delete live on the
   -- status-board chip's menu. (The old per-machine SEQUENCE path was stripped once
   -- the rig-wide scene grid + macro-tidal lanes subsumed it — 2026-07-30.)
@@ -173,10 +124,10 @@ type State =
   -- the last chip-view raised to the shell's status board — bookkeeping so the
   -- Frame loop only re-raises `IdentityChanged` when the view actually changes.
   , lastChip :: Maybe G.ChipView
-  -- the pattern family: which one is playing, and the fixed-rhythm library.
-  , active :: Active
+  -- the bank entry of the rhythm that plays (see `activePattern`)
+  , active :: Int
   -- an EPHEMERAL fixed rhythm played from a recalled `TSFixed` snapshot: when
-  -- `Just`, it overrides the `AFixed` library index (played read-only), so
+  -- `Just`, it overrides the `active` bank index (played read-only), so
   -- recalling a snapshot never mutates the library. Cleared on any deliberate
   -- tab / library selection. See `activePattern`.
   , scratchFixed :: Maybe P.FixedPattern
@@ -195,8 +146,7 @@ type State =
   -- owns and persists it). Edits raise back up; the shell pushes changes down.
   , lane :: String
   , laneReadout :: String        -- the lane's live current-token label
-  , fixedSel :: Int              -- the SELECTED RYTM rhythm (see `selectedPattern`);
-                                 -- independent of whether RYTM is the live brain
+  , fixedSel :: Int              -- the SELECTED RYTM rhythm (see `selectedPattern`)
   -- the hits the strip edits, on the selected rhythm (AC, 2026-10-14: a
   -- group, by shift-click and shift-drag); the last cell pressed, where a
   -- paste lands; and what ⌘C copied.
@@ -241,8 +191,7 @@ data Action
   -- the snapshot bank (was reachable only from the shell's status-board chip
   -- menu, i.e. not from inside Balistes at all). Recall/star/delete mirror the
   -- shell's `RecallSlot`/`StarSlot`/`DeleteSlot` queries at the local altitude.
-  | BankNow                   -- bank the live state under its content glyph (the `c` hotkey, as a click)
-  | BankBrain Active          -- bank ONE brain's state, sounding or not (its band's glyph)
+  | BankNow                   -- bank the rhythm in view under its content glyph (the `c` hotkey, as a click)
   | SetLane String            -- edit this machine's macro-tidal arrangement lane
   | InsertLaneToken String    -- append a pattern name to the lane (click-to-assemble)
   | RecallPreset Int
@@ -257,16 +206,9 @@ data Action
   | StageOpen                 -- the rig socket (re)connected: subscribe to the stage
   | StageFrameIn String       -- a frame from the rig (the stage's table among them)
   | LibraryChanged             -- the bank changed in Amphora (another page)
-  | Dice
-  | DiceDensities
-  | DiceDilla
-  | PadAt Int Int Int          -- clientX clientY buttons
-  | PadRelease                 -- pad pointer-up: broadcast the settled X/Y to the rig
-  | StartDrag DragKind Int     -- kind, startVal
   | DragMove Int
   | DragEnd
-  | FlatGroove
-  | SelectPattern Active       -- switch the playing pattern (Grids / a rhythm)
+  | SelectPattern Int          -- play bank entry i's rhythm
   | ToggleUnfold               -- draw all 16 lanes of the rhythm, or only those in use
   | CellDown Int Int Boolean   -- a press on a cell (lane, step); shift selects
   | PaintOver Int Int          -- the pointer entered a cell mid-press
@@ -282,32 +224,22 @@ data Action
   | RytmKey E.Event            -- ⌫, ←/→, ⌘C/⌘V and Esc on the selection
   | SetLength Int              -- the rhythm's length, the new bars repeating it
   | NudgeLength Int            -- a step longer (silent) or shorter
-  | PushToRytm                 -- bake what Grids plays into a new RYTM rhythm
   | NewPattern                 -- append a fresh empty rhythm + select it
   | HearLane Int               -- one hit of a kit lane, where the routing sends it
-  | PushBalistes               -- lockstep handoff: the routing table, then the brain's state, to the rig
+  | PushBalistes               -- the routing table, then the rhythm, to the rig
   | NoOp
 
--- | The fixed rhythm currently in view on the RYTM tab: the ephemeral
--- | `scratchFixed` (a recalled snapshot, played read-only) if set, else the
--- | library entry the `AFixed` index points at. `Nothing` off the RYTM tab.
--- | What is SOUNDING: the rhythm the RYTM brain plays, or `Nothing` when RYTM
--- | isn't the live brain. Read by `Step` and the rig push — output questions.
+-- | What is SOUNDING: the ephemeral `scratchFixed` (a recalled snapshot,
+-- | played read-only) if set, else the bank entry `active` points at, or
+-- | `Nothing` when that entry is not a rhythm. Read by `Step` and the rig
+-- | push — output questions.
 activePattern :: State -> Maybe P.FixedPattern
-activePattern s = case s.active of
-  AFixed i -> case s.scratchFixed of
-    Just p -> Just p
-    Nothing -> patternAt s i
-  _ -> Nothing
+activePattern s = case s.scratchFixed of
+  Just p -> Just p
+  Nothing -> patternAt s s.active
 
--- | What you are LOOKING AT and EDITING in the RYTM band — independent of which
--- | brain is live, because all three bands are on screen at once and a ghosted
--- | band stays editable (you build the next beat while the current one plays).
--- |
--- | This is the split that `Active` used to blur: `AFixed i` meant both "RYTM is
--- | the sounding brain" AND "rhythm i is selected", so with GRIDS live there
--- | was no selected rhythm at all and the RYTM band rendered empty. `fixedSel`
--- | holds the selection; `active` holds only the output choice.
+-- | What you are LOOKING AT and EDITING in the RYTM band. `fixedSel` holds the
+-- | selection; `active` holds only the output choice.
 selectedPattern :: State -> Maybe P.FixedPattern
 selectedPattern s = case s.scratchFixed of
   Just p -> Just p
@@ -316,9 +248,7 @@ selectedPattern s = case s.scratchFixed of
 -- | The rhythm held in bank entry `i`, with its envelope name injected — the
 -- | single-source-of-truth seam (bank content is name-stripped; see
 -- | `TriSnapshot.rhythmContent`). `Nothing` when the entry belongs to another
--- | brain, does not parse, or is out of range. That last case is new and real:
--- | `fixedSel` now indexes the WHOLE bank, so it can point at a Grids or Tidal
--- | entry, which the old `Array FixedPattern` could not represent.
+-- | brain (a retired Grids beat), does not parse, or is out of range.
 patternAt :: State -> Int -> Maybe P.FixedPattern
 patternAt s i = case s.presets !! i of
   Nothing -> Nothing
@@ -340,7 +270,7 @@ rhythmEntries s =
 rigUrl :: String
 rigUrl = "ws://127.0.0.1:3012/ws"
 
--- | One Grids step = a 16th note (32 steps = two bars). Same lookahead as Odonus.
+-- | One step = a 16th note. Same lookahead as Odonus.
 gridCfg :: Scheduler.GridConfig
 gridCfg = { stepBeats: 0.25, lookaheadMs: 120.0, tickMs: 25 }
 
@@ -350,9 +280,6 @@ midiPortName = "IAC"
 -- | Velocity a freshly-clicked fixed-rhythm cell lands at (a firm hit).
 editVel :: Int
 editVel = 98
-
-padId :: String
-padId = "balistes-pad"
 
 
 -- | The FILL the page shows, lights and edits: the player's own (button or

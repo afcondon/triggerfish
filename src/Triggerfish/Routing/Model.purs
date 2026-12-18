@@ -99,11 +99,10 @@ import Reef.Vetula.VoiceName (voiceCount, voiceLetter)
 -- | "a voice you could point somewhere".
 -- |
 -- | `SDrumLane` is indexed by `Balistes.Pattern.canonKit` position, NOT by brain.
--- | All three brains (Grids, Rytm, the Tidal rack) are already laid against that
--- | same 16-lane kit, so routing is a property of the LANE and survives a brain
--- | switch — which is what you want, since the patch cable didn't move when you
--- | changed how the kick is being decided. It also means Grids' three lanes are
--- | not a different case: it simply lights three of the sixteen rows.
+-- | Every rhythm, and a Tidal `drums $` line, is laid against that same 16-lane
+-- | kit, so routing is a property of the LANE and survives a change of what
+-- | plays — which is what you want, since the patch cable didn't move when you
+-- | changed how the kick is being decided.
 data Source
   = SOdonusHead Int      -- 0..3
   | SDrumLane Int        -- canonKit index 0..15

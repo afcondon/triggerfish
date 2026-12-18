@@ -16,6 +16,7 @@ bundles: gpl-free
 	@n=0; for f in $(foreach p,$(PAGES),public/$(lastword $(subst :, ,$(p))).js); do \
 	  [ $$f -nt .bundle-start ] || { echo "✗ STALE: $$f was not rewritten by this build"; exit 1; }; n=$$((n+1)); \
 	done; echo "✓ $$n bundles fresh"
+	@scripts/gpl-free.sh $(foreach p,$(PAGES),public/$(lastword $(subst :, ,$(p))).js)
 	@$(MAKE) --no-print-directory stamp
 
 # Each page asks for its bundle at an address carrying the bundle's hash
@@ -101,10 +102,10 @@ static-apex:
 	  cp public/favicon.svg $$a/; \
 	  echo "✓ $$a/gazette.html"
 
-# Triggerfish is MIT and must not compile in Littorina, Tidal's engine, which
-# is GPL (docs/kb/plans/gpl-boundary-review.md). Every Tidal evaluation is the
-# rig's (Architeuthis). This refuses a build that brings it back.
+# Triggerfish is MIT and must not compile in GPL code: Littorina, Tidal's
+# engine (docs/kb/plans/gpl-boundary-review.md; every Tidal evaluation is the
+# rig's), or Mutable Instruments' Grids, whose port Balistes dropped
+# 2026-12-18. This refuses a build that brings either back; `bundles` runs it
+# again over the bundles it wrote. See scripts/gpl-free.sh.
 gpl-free:
-	@if grep -n 'littorina' spago.yaml; then echo "✗ GPL: spago.yaml names littorina"; exit 1; fi
-	@if grep -rnE '^import (Tidal|Haskell)\.' src test; then echo "✗ GPL: Littorina's modules imported above"; exit 1; fi
-	@echo "✓ no Littorina"
+	@scripts/gpl-free.sh

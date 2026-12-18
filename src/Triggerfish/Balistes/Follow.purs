@@ -4,8 +4,7 @@
 -- | The rig's Balistes voice announces each event of the line ahead of the
 -- | step it begins on (`reef_balistes_voice`):
 -- |
--- |   balistes-now <step> <word>           a Rytm rhythm, from that step
--- |   balistes-now <step> <word> <state>   a Grids beat, its engine from there
+-- |   balistes-now <step> <word>           a rhythm, from that step
 -- |   balistes-now <step> ~                a rest
 -- |
 -- | A fill line (`balistes $ fill "<f!7 t>"`) is announced as its value
@@ -26,27 +25,21 @@ module Triggerfish.Balistes.Follow
 
 import Prelude
 
-import Data.Either (hush)
 import Data.Int as Int
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.String (Pattern(..), indexOf, splitAt, stripPrefix)
-import Reef.Balistes.Protocol (decodeBalSim)
-import Reef.Balistes.Sim (BalSim)
 
--- | From sixteenth `step`, the line plays `word` ("~" for a rest); `grids` is
--- | the engine state a Grids beat plays on from.
-type Now = { step :: Int, word :: String, grids :: Maybe BalSim }
+-- | From sixteenth `step`, the line plays `word` ("~" for a rest).
+type Now = { step :: Int, word :: String }
 
+-- | A word is one token: anything after it (a Grids engine state, from a rig
+-- | older than 2026-12-18) is not read, and the word plays as it names.
 parseNow :: String -> Maybe Now
 parseNow msg = do
   rest <- stripPrefix (Pattern "balistes-now ") msg
   { before: stepText, after: afterStep } <- cut rest
   step <- Int.fromString stepText
-  case cut afterStep of
-    Just { before: word, after: state } -> do
-      grids <- hush (decodeBalSim state)
-      pure { step, word, grids: Just grids }
-    Nothing -> pure { step, word: afterStep, grids: Nothing }
+  pure { step, word: maybe afterStep _.before (cut afterStep) }
   where
   cut s = indexOf (Pattern " ") s <#> \i ->
     let parts = splitAt i s in { before: parts.before, after: (splitAt 1 parts.after).after }

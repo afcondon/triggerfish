@@ -1,112 +1,67 @@
--- | `Triggerfish.Balistes.TriSnapshot` — a snapshot that can hold the playing state
--- | of ANY of the three Balistes brains, so one snapshot bank sequences Grids,
--- | Grids and Tidal states intermingled (the macro-tidal surface). See
--- | `docs/DESIGN-tri-snapshot.md`.
+-- | `Triggerfish.Balistes.TriSnapshot` — a banked Balistes beat as text: the
+-- | whole rhythm (a `FixedPattern`, self-contained, not a `library !! i`
+-- | index, so it survives library reordering), so it can be pushed to the rig
+-- | verbatim. See `docs/DESIGN-tri-snapshot.md`.
 -- |
--- | Today's snapshot is Grids-only (`Triggerfish.Balistes.Model.Snapshot`, the
--- | Grids control point). This generalises it: one constructor per brain, each
--- | carrying the whole restorable artefact — not a reference — so a snapshot
--- | survives library edits and can be pushed to the rig verbatim (the same
--- | discipline the reef handoffs use: send the whole FixedPattern).
--- |
--- | This module is the pure MODEL foundation (slice 1): the type + brain tags +
--- | pure describe/badge helpers. Capture and recall touch component `State` /
--- | `HalogenM`, so they live in `Triggerfish.Balistes.Component` (slices 2–3).
+-- | It was named for the three brains Balistes once had (Grids, Rytm and a
+-- | Tidal rack); only the rhythm is left. Grids was removed 2026-12-18 (its
+-- | engine was a port of Mutable Instruments' GPL firmware). A Grids beat kept
+-- | before then is still recognised (`retiredGrids`), so the bank can say what
+-- | it is, but it does not parse and does not play.
 module Triggerfish.Balistes.TriSnapshot
   ( TriSnapshot(..)
-  , Brain(..)
   , printTri
   , parseTri
+  , retiredGrids
   , rhythmContent
   , rhythmOfContent
   ) where
 
 import Prelude
 
-import Data.Array (filter, mapMaybe, uncons)
-import Data.Int (fromString)
+import Data.Array (uncons)
 import Data.Maybe (Maybe(..))
 import Data.String.Common (joinWith, split, trim)
 import Data.String.Pattern (Pattern(..))
 import Triggerfish.Balistes.Lepidoptera (parsePattern, printPattern)
-import Triggerfish.Balistes.Model (Snapshot)
 import Reef.Balistes.Pattern (FixedPattern)
 
--- | A captured playing-state, tagged by which brain took it.
--- |
--- |   • `TSGrids` — the Grids control point (the existing `Snapshot`: X/Y +
--- |     densities + randomness + open + push). The Grids engine regenerates its
--- |     pattern from this, so it's the natural restorable unit.
--- |   • `TSFixed` — a whole RYTM rhythm (the rich `FixedPattern`, self-contained,
--- |     NOT a `library !! i` index — it must survive library reordering).
-data TriSnapshot
-  = TSGrids Snapshot
-  | TSFixed FixedPattern
+-- | A banked beat: a whole RYTM rhythm.
+data TriSnapshot = TSFixed FixedPattern
 
 derive instance eqTriSnapshot :: Eq TriSnapshot
 
--- | The two brains, as a small closed tag (used for badges / tab-switching on
--- | recall). Mirrors `Component.Active` minus the AFixed library index — a
--- | snapshot carries its own pattern, so the index is irrelevant.
-data Brain = BGrids | BFixed
-
-derive instance eqBrain :: Eq Brain
-
 -- ---------------------------------------------------------------------------
--- Text codec (slice 5) — the transferable, localStorage-friendly form.
+-- Text codec — the transferable, localStorage-friendly form.
 --
--- A snapshot serialises as `<tag-line>\n<payload>`: a one-char brain tag (the
--- same M/G badges) picks the constructor, the rest is TEXT — the Lepidoptera
--- "save the rendering, not bespoke structure" rule. `TSFixed` reuses the eDSL
--- (`printPattern`, so a slot drops straight into Calypso); `TSGrids`
--- gets a compact line form. Parse is total + lenient (`Nothing` on malformed
--- input → the Store drops the slot), mirroring `parsePattern`.
+-- A snapshot serialises as `<tag-line>\n<payload>`: a one-char tag, then the
+-- rhythm as TEXT — the Lepidoptera "save the rendering, not bespoke structure"
+-- rule (`printPattern`, so a slot drops straight into a Tidal line). Parse is
+-- total + lenient (`Nothing` on malformed input), mirroring `parsePattern`.
 -- ---------------------------------------------------------------------------
 
--- | **The M/G/T tags are FROZEN and no longer match the brains' names.** They
--- | date from when `BGrids` was displayed as "MUTABLE" and `BFixed` as "GRIDS";
--- | the 2026-08-06 rename made those GRIDS and RYTM, but these
--- | are the on-disk discriminator for every snapshot already in localStorage and
--- | in Amphora. Renaming them to G/R/T would silently fail to parse every stored
--- | slot — `parseTri` is lenient, so the Store would just drop them. Leave them.
--- | `T` was the TIDAL rack (POLYTRIG), removed 2026-10-02 in favour of drums
--- | written in Tidal itself (Limulus); a stored `T` slot no longer parses.
+-- | **The tags are FROZEN and do not match the names.** `G` is a RYTM rhythm:
+-- | it dates from when the rhythms were displayed as "GRIDS". It is the
+-- | on-disk discriminator for every beat already in localStorage and in
+-- | Amphora; renaming it would silently fail to parse every stored slot.
+-- | `M` was a Grids control point (X/Y, densities, randomness, open, push),
+-- | retired 2026-12-18 with the Grids engine; `T` was the TIDAL rack
+-- | (POLYTRIG), removed 2026-10-02. Neither parses any more.
 printTri :: TriSnapshot -> String
-printTri = case _ of
-  TSGrids s -> "M\n" <> printSnap s
-  TSFixed p -> "G\n" <> printPattern p
+printTri (TSFixed p) = "G\n" <> printPattern p
 
 parseTri :: String -> Maybe TriSnapshot
 parseTri text = case uncons (split (Pattern "\n") text) of
-  Just { head, tail } ->
-    let body = joinWith "\n" tail
-    in case trim head of
-      "M" -> TSGrids <$> parseSnap body
-      "G" -> TSFixed <$> parsePattern body
-      _ -> Nothing
-  Nothing -> Nothing
-
--- The Grids control point: seven space-joined ints, then ` | ` and the push
--- overlay (a variable-length int array).
-printSnap :: Snapshot -> String
-printSnap s =
-  joinWith " " (map show [ s.x, s.y, s.densBd, s.densSd, s.densHh, s.randomness, s.open ])
-    <> " | " <> joinWith " " (map show s.push)
-
-parseSnap :: String -> Maybe Snapshot
-parseSnap body = case split (Pattern " | ") body of
-  [ headPart, pushPart ] -> case mapMaybe fromString (words headPart) of
-    [ x, y, densBd, densSd, densHh, randomness, open ] ->
-      Just
-        { x, y, densBd, densSd, densHh, randomness, open
-        , push: mapMaybe fromString (words pushPart)
-        }
-    _ -> Nothing
+  Just { head, tail } | trim head == "G" -> TSFixed <$> parsePattern (joinWith "\n" tail)
   _ -> Nothing
 
--- Split on spaces, dropping the empty runs a leading/collapsed space would make.
-words :: String -> Array String
-words = filter (_ /= "") <<< split (Pattern " ")
+-- | Is this stored text a Grids beat, kept before Grids was removed? The bank
+-- | keeps such an entry as it was (deleting what someone saved is theirs to
+-- | do), and says what it is rather than showing it as nothing at all.
+retiredGrids :: String -> Boolean
+retiredGrids text = case uncons (split (Pattern "\n") text) of
+  Just { head } -> trim head == "M"
+  Nothing -> false
 
 -- ---------------------------------------------------------------------------
 -- The rhythm name seam
@@ -121,13 +76,13 @@ words = filter (_ /= "") <<< split (Pattern " ")
 -- Two consequences, both wanted: the glyph fingerprints the SOUND (renaming no
 -- longer changes the content hash, so "identical state => identical glyph" is at
 -- last true for rhythms as the bank always claimed), and there is one rename path
--- for all three brains.
+-- for every beat.
 --
 -- Verified against all 14 published rhythms: parse -> strip -> print -> parse ->
 -- re-inject reproduces the original text byte-for-byte.
 
 -- | A rhythm's bank content: the `TSFixed` wire tag plus its name-stripped text.
--- | NB the tag is the frozen `G`, which means RYTM, not GRIDS (see printTri).
+-- | NB the tag is the frozen `G`, which means RYTM (see printTri).
 rhythmContent :: FixedPattern -> String
 rhythmContent p = "G\n" <> printPattern (p { name = "" })
 

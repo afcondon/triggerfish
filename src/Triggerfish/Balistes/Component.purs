@@ -1,19 +1,9 @@
--- | Triggerfish.Balistes — a virtual Mutable Instruments Grids, dressed in the
--- | Hainbach/Braun panel. Three things on one surface:
--- |
--- |   • the STYLE PAD — the iconic X/Y cursor roaming the 5×5 node grid; drag it
--- |     and the kit morphs by bilinear interpolation between the four nearest
--- |     drum maps. The hardware's one knob-pair, made spatial.
--- |   • the PATTERN map — a live 3×32 heatmap of the interpolated landscape (the
--- |     plan's insight: the interpolation *is* a visualization), with the density
--- |     threshold rendered as which cells light up, and the playhead sweeping it.
--- |   • DENSITY + RANDOMNESS knobs and a transport.
--- |
--- | The brain is `Balistes.Model`/`Engine`, a faithful port of the MIT firmware
--- | (and of the BEAM `balistes_voice`), so this app is also the design surface
--- | for that module — the same role Odonus plays for `odonus_engine`. Output is
--- | one MIDI channel (BD/SD/HH = 36/38/42) to an IAC bus into Ableton, clocked
--- | by Binnacle (free-run → Link-lock), exactly like Odonus.
+-- | Triggerfish.Balistes — a multilane drum machine, dressed in the
+-- | Hainbach/Braun panel: rhythms written step by step on the 16 lanes of one
+-- | kit (`Reef.Balistes.Pattern`), banked by name, and played here or on the
+-- | rig through the shared `Reef.Balistes.Fixed` render. Output goes where the
+-- | routing table sends each lane, clocked by Binnacle (free-run → Link-lock),
+-- | exactly like Odonus.
 module Triggerfish.Balistes.Component (component, Output(..)) where
 
 import Prelude
@@ -25,9 +15,8 @@ import Data.Ord (abs)
 import Reef.Balistes.Kit as Kit
 import Data.Tuple (Tuple(..), fst, snd)
 import Data.Foldable (all, any, elem, foldl, for_, minimum)
-import Effect.Random (randomInt)
 import Data.Map as Map
-import Data.Int (floor, round, toNumber)
+import Data.Int (toNumber)
 import Data.Maybe (Maybe(..), fromMaybe, isJust, isNothing, maybe)
 import Triggerfish.Balistes.Follow as Follow
 import Triggerfish.StageCopy as StageCopy
@@ -48,10 +37,8 @@ import Binnacle.Clock as Clock
 import Binnacle.Midi as Midi
 import Binnacle.Scheduler as Scheduler
 import Binnacle.Transport as Transport
-import Reef.Balistes.Protocol (encodeBalSim, encodeBTagged, encodeFixed)
-import Reef.Balistes.Input as RBI
+import Reef.Balistes.Protocol (encodeFixed)
 import Reef.Balistes.Fixed as RF
-import Triggerfish.Balistes.Model as M
 import Reef.Balistes.Pattern as P
 import Triggerfish.Routing.Model as RM
 import Triggerfish.Geode as Geode
@@ -60,21 +47,18 @@ import Triggerfish.Routing.Out as RO
 import Triggerfish.Routing.Store as RStore
 import Reef.Routing as RR
 import Triggerfish.Balistes.Types
-  ( KnobTarget(..), targetRange, applyKnob, Active(..), ClickMode(..)
+  ( ClickMode(..)
   , DragKind(..), Paint(..), Spot, State, Action(..), activePattern, selectedPattern, patternAt, rhythmEntries, rigUrl, gridCfg
-  , editVel, fillShown
-  , padId )
+  , editVel, fillShown )
 import Triggerfish.Browser as Browser
-import Triggerfish.Balistes.TriSnapshot (TriSnapshot(..), parseTri, printTri, rhythmContent, rhythmOfContent)
+import Triggerfish.Balistes.TriSnapshot (TriSnapshot(..), parseTri, printTri, retiredGrids, rhythmContent, rhythmOfContent)
 import Triggerfish.Glyph as G
 import Triggerfish.GlyphView (faIcons)
 import Triggerfish.Library as Library
 import Triggerfish.Preset (Preset, indexOfContent, newPreset, presetAlias, presetDoc, presetGlyph, rename, withWords, wordsOf)
-import Triggerfish.Balistes.Widgets (armBtn, instColor)
+import Triggerfish.Balistes.Widgets (armBtn)
 import Triggerfish.Balistes.View.Fixed (cellStrip, fixedSvg, lengthControl)
-import Triggerfish.Balistes.View.Grids (heatSvg, knobStack, padSvg)
 import Triggerfish.Macro (Form(..), parseLane)
-import Triggerfish.Balistes.Source as Source
 import Triggerfish.Balistes.Store as Store
 import Triggerfish.Balistes.Remote as Remote
 import Triggerfish.Balistes.Lepidoptera (printPattern, parsePattern)
@@ -82,8 +66,6 @@ import Triggerfish.Balistes.Stage as Stage
 import Triggerfish.SourceQuery (Query(..))
 import Triggerfish.Transport (Mode(..), Sounding(..))
 import Triggerfish.Transport.Store as TStore
-import Reef.Balistes.Sim as Sim
-import Triggerfish.Ui.Pointer as Pointer
 import Triggerfish.Ui.Style (engrave, style)
 import Web.Event.Event (EventType(..))
 import Web.Event.Event as E
@@ -111,14 +93,13 @@ component :: forall i m. MonadAff m => H.Component Query i Output m
 component =
   H.mkComponent
     { initialState: \_ ->
-        { bal: M.defaultBalistes
-        , sounding: Silent, playStep: 0, nextModelStep: 0, pending: []
+        { sounding: Silent, playStep: 0
         , binnacle: Nothing, outs: [], routing: RM.defaultTable, midiName: "…"
         , clockTempo: 120.0, clockLocked: false, clockBeat: 0.0, clockBar: 0, anchorCount: 0
         , nowMicros: 0.0, dragging: Nothing, paint: Nothing, dragSub: Nothing
         , presets: []
         , identity: Nothing, lastChip: Nothing
-        , active: AGrids, unfolded: false, clickMode: Assemble, laneEditOpen: false, fixedSel: 0, lane: "", laneReadout: "", selected: [], cursor: Nothing, copied: [], mutes: 0, fill: false, fillHeld: false, rigFill: Nothing, rigFillQueue: [], pressFill: Nothing
+        , active: 0, unfolded: false, clickMode: Assemble, laneEditOpen: false, fixedSel: 0, lane: "", laneReadout: "", selected: [], cursor: Nothing, copied: [], mutes: 0, fill: false, fillHeld: false, rigFill: Nothing, rigFillQueue: [], pressFill: Nothing
         , scratchFixed: Nothing
         , stageRhythms: Nothing, shelf: Nothing, undoDelete: Nothing, follow: Nothing, followQueue: [] }
     , render
@@ -126,16 +107,15 @@ component =
         { handleAction = handleAction, handleQuery = handleQuery, initialize = Just Initialize }
     }
 
--- | Answer the shell: the source (TIDAL tab) — the reflective header (X/Y,
--- | densities, groove, ratchets, tapped pads) over the editable lane/routing
--- | doc — or adopt the rack's shared free-run baseline.
+-- | Answer the shell: the drawer, the bar, the source (the rhythm that plays,
+-- | printed), the lane, the clock and the transport.
 handleQuery :: forall m a. MonadAff m => Query a -> H.HalogenM State Action () Output m (Maybe a)
 handleQuery = case _ of
   -- The browser drawer (docs/kb/plans/the-deck.md, 2026-10-05): each beat by
-  -- its name, with the machine it runs on (Grids or Rytm) as its tag.
+  -- its name; a Grids beat kept from before Grids was removed is tagged so.
   AskBrowser reply -> do
     s <- H.get
-    let row i p = { slot: i, name: fromMaybe "untitled" p.name, icons: (presetGlyph p).icons, tag: maybe "" machineTag (parseTri p.content), current: s.identity == Just p.content, section: "", builtin: false, drag: Stage.rhythmDrag p, hint: Stage.rhythmHint p, actions: [ "delete" ] }
+    let row i p = { slot: i, name: fromMaybe "untitled" p.name, icons: (presetGlyph p).icons, tag: if retiredGrids p.content then "Grids (retired)" else maybe "" machineTag (parseTri p.content), current: s.identity == Just p.content, section: "", builtin: false, drag: Stage.rhythmDrag p, hint: Stage.rhythmHint p, actions: [ "delete" ] }
     pure (Just (reply { title: "Beats", modes: false, keep: "keep (c)", keepTip: "keep adds the beat playing now, as a new row", notice: maybe "" (\d -> "Deleted " <> fromMaybe "untitled" d.preset.name) s.undoDelete, rows: mapWithIndex row s.presets }))
   BrowserRecall i _ next -> do
     H.modify_ _ { undoDelete = Nothing }
@@ -159,30 +139,17 @@ handleQuery = case _ of
       H.modify_ _ { presets = fromMaybe (s.presets <> [ d.preset ]) (insertAt d.at d.preset s.presets), undoDelete = Nothing }
       persist
     pure (Just next)
-  -- the dice, in the shell's bar (AC, 2026-10-14): it shakes Grids up
   AskBar reply -> pure $ Just $ reply
     { tabs: [], marks: "", icons: [], rebusTip: "", pickers: []
     , help: "RYTM: click toggles a hit; drag along a row paints or erases; drag a hit up or down for its velocity. "
         <> "Shift-click or shift-drag selects; then ⌫ clears, ← → move, ⌘C ⌘V copy and paste at the last cell pressed, Esc deselects. "
         <> "FILL (or hold F) plays and edits the fill; with it on, a lane's M mutes the lane in the fill. "
-        <> "M on a lane head mutes it, in both bands. Click a lane's name to hear it. PUSH TO RYTM bakes Grids into a new rhythm."
-    , chips:
-        [ { id: "dice", label: "", icons: [ { icon: "dice", color: "#3f3c33" } ], active: false, attention: false
-          , tip: "shake Grids up: a new place on the map, densities, randomness and open (push and ratchets stay)" }
-        , { id: "densities", label: "", icons: map (\i -> { icon: "dice-five", color: instColor i }) [ 0, 1, 2 ]
-          , active: false, attention: false, tip: "new BD, SD and HH densities, the place on the map kept" }
-        , { id: "dilla", label: "", icons: [ { icon: "dice-five", color: dillaColor } ], active: false, attention: false
-          , tip: "a new Dilla push: kick near the grid, snare late, hats a little either side" } ]
+        <> "M on a lane head mutes it. Click a lane's name to hear it."
+    , chips: []
     , helpPulse: false
     , layers: []
     }
-  BarAction act next -> do
-    case act of
-      "chip:dice" -> handleAction Dice
-      "chip:densities" -> handleAction DiceDensities
-      "chip:dilla" -> handleAction DiceDilla
-      _ -> pure unit
-    pure (Just next)
+  BarAction _ next -> pure (Just next)
   BrowserDrop _ next -> pure (Just next)
   BrowserRename i name next -> do
     H.modify_ \s -> s { presets = rename i (String.trim name) s.presets, undoDelete = Nothing }
@@ -195,9 +162,10 @@ handleQuery = case _ of
     H.modify_ _ { routing = t }
     pushRouting
     pure (Just k)
+  -- this machine as text: the rhythm that plays, printed
   AskSource reply -> do
     s <- H.get
-    pure (Just (reply (Source.headerText s.bal)))
+    pure (Just (reply (maybe "" printPattern (activePattern s))))
   PutSource _ next -> pure (Just next)   -- shell never rewrites Balistes's kit
   -- The lane mirror. Guarded on inequality so the round-trip of our OWN edit is a
   -- no-op: without it, every push would rewrite the field the user is typing in
@@ -228,13 +196,6 @@ handleQuery = case _ of
       for_ st.binnacle \bin -> toRigVoice bin "balistes-stop"
     -- Geode legs play in either mode, so any stop ends their notes
     when (st.sounding /= Silent && s == Silent) (liftEffect Geode.silence)
-    -- Leaving Silent: the Grids model did not advance while stopped, so put it on
-    -- the step the clock is at now, as if it had. Its step is the absolute step
-    -- mod 32; only the perturbation draws (one per wrap) differ from a model that
-    -- kept running, and a rig handoff sends the whole model, so both sides agree.
-    when (st.sounding == Silent && s /= Silent) do
-      now <- currentStep
-      H.modify_ \t -> t { bal = t.bal { step = now `mod` 32 }, nextModelStep = now }
     H.modify_ _ { sounding = s }
     -- Playing on the rig pushes the page's beat, unless a line is playing it
     -- (resuming a line is the shell's: Triggerfish.Standalone's Play).
@@ -244,17 +205,16 @@ handleQuery = case _ of
     s <- H.get
     pure (Just (reply s.sounding))
   -- A5 library manager: the fixed-rhythm library, each as its balistesPattern eDSL.
-  -- (Grids is the live generative member, not a saved entry.)
   AskLibrary reply -> do
     s <- H.get
     pure (Just (reply (map (\(Tuple _ p) -> { name: p.name, text: printPattern p }) (rhythmEntries s))))
   LoadEntry i next -> do
-    H.modify_ _ { active = AFixed i }
+    H.modify_ _ { active = i }
     pure (Just next)
   -- parsePattern is strict (only `balistesPattern` text), so it self-guards.
   ImportText txt reply -> case parsePattern txt of
     Just p -> do
-      H.modify_ \s -> s { presets = s.presets <> [ presetOfRhythm p ], active = AFixed (length s.presets) }
+      H.modify_ \s -> s { presets = s.presets <> [ presetOfRhythm p ], active = length s.presets }
       persistLib
       pure (Just (reply true))
     Nothing -> pure (Just (reply false))
@@ -285,8 +245,7 @@ handleQuery = case _ of
 -- | Bank the current playing-state as a preset — the CAPTURE hotkey / button. DEDUPS
 -- | by content (identical state ⇒ identical glyph): if it's already banked, just
 -- | re-park `identity` on it; otherwise append an anonymous preset. Either way the
--- | chip shows the glyph held, and we persist. No-op only if the active brain has
--- | nothing to capture (an empty RYTM tab).
+-- | chip shows the glyph held, and we persist. No-op only if no rhythm is in view.
 captureNow :: forall m. MonadAff m => H.HalogenM State Action () Output m Unit
 captureNow = do
   s <- H.get
@@ -307,9 +266,7 @@ captureNow = do
 
 -- | The machine a beat runs on, as the browser tags it.
 machineTag :: TriSnapshot -> String
-machineTag = case _ of
-  TSGrids _ -> "Grids"
-  TSFixed _ -> "Rytm"
+machineTag (TSFixed _) = "Rytm"
 
 -- ---------------------------------------------------------------------------
 -- handleAction
@@ -368,7 +325,7 @@ handleAction = case _ of
     -- what the rig's line plays from this step on, shown before the step runs
     H.modify_ \s -> case partition (\f -> f.step <= tick.index) s.followQueue of
       { yes: [], no: _ } -> s
-      { yes, no } -> foldl (flip (showNow tick.index)) (s { followQueue = no }) yes
+      { yes, no } -> foldl (flip showNow) (s { followQueue = no }) yes
     -- and what its fill line makes of FILL, likewise; written only when it
     -- changes, as every state write redraws the page
     st0 <- H.get
@@ -380,70 +337,36 @@ handleAction = case _ of
     st <- H.get
     -- Atlantis keeps the schedulers RUNNING and mutes only the emit — see
     -- Triggerfish.Transport: "the frontend is muted but keeps its schedulers
-    -- running (lockstep animation)". Gating the whole handler on Local stopped
-    -- the model dead in Atlantis, so the playhead froze and `bal` never
-    -- advanced alongside the BEAM voice it is supposed to co-simulate.
+    -- running (lockstep animation)". Gating the whole handler on Local froze
+    -- the playhead in Atlantis.
     --
     -- Silent is different: nothing plays anywhere, so there is nothing to
-    -- co-simulate, and a step here would only re-render three bands to move a
+    -- co-simulate, and a step here would only re-render the grid to move a
     -- playhead nobody is listening to. Balistes does no per-step work while
-    -- stopped; `SetSounding` realigns the Grids model to the clock when it starts.
+    -- stopped.
     -- Following a line the rig plays: the model runs to show it, but the rig
     -- is what sounds, and a rest shows nothing moving.
     let following = isJust st.follow
         audible = st.sounding == Local && not following
         offset = maybe 0 _.from st.follow
-    unless ((st.sounding == Silent && not following) || maybe false _.rest st.follow) case st.active of
-      -- A fixed rhythm: derive the step from the tick (no internal navigator),
-      -- then emit each used lane's hit verbatim at its kit note + velocity. Reads
+    unless ((st.sounding == Silent && not following) || maybe false _.rest st.follow) case activePattern st of
+      -- Derive the step from the tick (no internal navigator), then emit each
+      -- used lane's hit verbatim at its kit note + velocity. Reads
       -- `activePattern` so an ephemeral recalled snapshot (scratchFixed) plays too.
-      AFixed _ -> case activePattern st of
-        Nothing -> pure unit
-        Just pat -> do
-          let stepMs = 0.25 * 60000.0 / max 30.0 st.clockTempo
-          liftEffect $
-            -- the SHARED fixed-rhythm render (Reef.Balistes.Fixed.renderFixed) — the
-            -- exact code the BEAM voice runs, keyed off the same absolute step, so a
-            -- pushed fixed rhythm plays in lockstep. The frontend projects its rich
-            -- pattern onto the wire-flat reef pattern (toWire).
-            for_ (filter (\e -> Kit.audible st.mutes e.note) (RF.renderFixedFill (fillShown st) (P.toWire pat) (tick.index - offset))) \e -> do
-              let delay = max 0.0 (tick.delayMs + toNumber e.pushMs)
-              when audible $ emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs delay
-                e.note e.durMs e.velocity e.ratchet
-              unless following $ geodeHit st.routing stepMs delay e.note e.durMs e.velocity e.ratchet
-          H.modify_ _ { playStep = (tick.index - offset) `mod` pat.steps }
-      AGrids -> do
-        let
-          -- Lockstep input-drain (deferred-on-both): apply any tick-tagged inputs
-          -- whose step has arrived BEFORE ticking — the same order, and the same
-          -- shared reef applyBInput, the BEAM voice uses, so a deferred gesture
-          -- (Reset, …) lands on the SAME model step on both runtimes. `<=` self-heals
-          -- inputs that were buffered while stopped. (The sequence advance that used
-          -- to live here is now `advanceSeq`, run at the top of Step for all brains.)
-          dueInputs = filter (\p -> p.step <= tick.index) st.pending
-          keepInputs = filter (\p -> p.step > tick.index) st.pending
-          bal0 = foldl (\b p -> RBI.applyBInput p.input b) st.bal dueInputs
-          playedStep = bal0.step
-          r = M.tick bal0
-          stepMs = 0.25 * 60000.0 / max 30.0 st.clockTempo
+      Nothing -> pure unit
+      Just pat -> do
+        let stepMs = 0.25 * 60000.0 / max 30.0 st.clockTempo
         liftEffect $
-          -- the three Grids voices (step-quantised, firmware-faithful), resolved by
-          -- the SHARED render decision (Reef.Balistes.Sim.renderStep) — the exact
-          -- code the BEAM balistes voice runs. A firing HH that clears the OPEN
-          -- boundary rings as an open hat and chokes its closed self; ratchet roll
-          -- + per-voice Dilla push come back on each event. The runtime only
-          -- schedules the result — front and rig can't diverge on the decision.
-          for_ (filter (\e -> Kit.audible st.mutes e.note) (Sim.renderStep bal0 playedStep r.fired)) \e -> do
+          -- the SHARED fixed-rhythm render (Reef.Balistes.Fixed.renderFixed) — the
+          -- exact code the BEAM voice runs, keyed off the same absolute step, so a
+          -- pushed fixed rhythm plays in lockstep. The frontend projects its rich
+          -- pattern onto the wire-flat reef pattern (toWire).
+          for_ (filter (\e -> Kit.audible st.mutes e.note) (RF.renderFixedFill (fillShown st) (P.toWire pat) (tick.index - offset))) \e -> do
             let delay = max 0.0 (tick.delayMs + toNumber e.pushMs)
             when audible $ emitHit st.outs (RO.soloDrumRouting st.outs st.routing kitNotes) stepMs delay
               e.note e.durMs e.velocity e.ratchet
             unless following $ geodeHit st.routing stepMs delay e.note e.durMs e.velocity e.ratchet
-        H.modify_ \s -> s
-          { bal = r.bal, playStep = playedStep
-          -- r.bal is the state that plays NEXT, at absolute step tick.index + 1;
-          -- PushBalistes stamps the handoff with this for phase alignment.
-          , nextModelStep = tick.index + 1
-          , pending = keepInputs }
+        H.modify_ _ { playStep = (tick.index - offset) `mod` pat.steps }
   Frame -> do
     st <- H.get
     case st.binnacle of
@@ -454,8 +377,7 @@ handleAction = case _ of
         -- re-renders the whole panel, and at 30 a second, stopped, that was most
         -- of this page's idle CPU. What is drawn: the bar (the tempo and the
         -- lock are the shell's, in its bar); what is read:
-        -- the tempo (step length). The step is read from the clock where it is
-        -- needed (`currentStep`).
+        -- the tempo (step length).
         let moved = r.tempo /= st.clockTempo || r.locked /= st.clockLocked
               || r.bar /= st.clockBar || r.anchorCount /= st.anchorCount
         -- the Geode effects that sync (Magnetite) follow the clock's tempo
@@ -496,7 +418,7 @@ handleAction = case _ of
     -- ours, so connecting adds and updates ours and never deletes another
     -- browser's. A delete is only ever a beat this page had and lost.
     for_ (StageCopy.table Stage.stagePrefix msg) \held -> do
-      H.modify_ \s -> s { stageRhythms = Just (StageCopy.ours held (Stage.bankRhythms s.bal s.presets)) }
+      H.modify_ \s -> s { stageRhythms = Just (StageCopy.ours held (Stage.bankRhythms s.presets)) }
       publishRhythms
     for_ (Follow.parseNow msg) \now ->
       H.modify_ \s -> s { followQueue = s.followQueue <> [ now ] }
@@ -511,64 +433,6 @@ handleAction = case _ of
     for_ healed \t -> H.modify_ _ { routing = t }
     pushRouting
 
-  -- Reset shifts the model step (jump to 0), so it's DEFERRED-ON-BOTH: enqueued +
-  -- broadcast tagged for a near-future step, applied by the drain here and by the
-  -- voice on the rig at the SAME absolute step — no pattern offset. (When stopped it
-  -- queues and applies on the next play, the drain's `<=` self-heal.)
-  -- Shake Grids up (AC, 2026-10-13): a new place on the map, new densities in
-  -- ranges that stay musical, a touch of randomness, a new open-hat boundary,
-  -- and a fresh seed. The groove (Dilla push) and ratchets are left alone: a
-  -- push rolled at random is the one thing that easily sounds wrong. Applied
-  -- at once, as a pad drag is, and the settled values sent to the rig.
-  Dice -> do
-    x <- liftEffect (randomInt 0 255)
-    y <- liftEffect (randomInt 0 255)
-    { bd, sd, hh } <- liftEffect rollDensities
-    rand <- liftEffect (randomInt 0 60)
-    open <- liftEffect (randomInt 20 140)
-    let setters =
-          [ RBI.BSetX x, RBI.BSetY y, RBI.BSetDensity 0 bd, RBI.BSetDensity 1 sd, RBI.BSetDensity 2 hh
-          , RBI.BSetRandomness rand, RBI.BSetOpen open ]
-    H.modify_ \s -> s { bal = M.reseed (foldl (flip RBI.applyBInput) s.bal setters) }
-    for_ (setters <> [ RBI.BReseed ]) broadcastBInput
-  -- The three coloured dice (AC, 2026-10-14): new BD/SD/HH densities, as
-  -- Dice rolls them, leaving the place on the map where it is.
-  DiceDensities -> do
-    { bd, sd, hh } <- liftEffect rollDensities
-    settle [ RBI.BSetDensity 0 bd, RBI.BSetDensity 1 sd, RBI.BSetDensity 2 hh ]
-  -- The Dilla dice: a push rolled within the feel's own shape, the kick near
-  -- the grid, the snare late, the hats (closed and open together) a little
-  -- early or late. Kept small: a wide push is the easy way to sound wrong.
-  DiceDilla -> do
-    bd <- liftEffect (randomInt (-5) 5)
-    sd <- liftEffect (randomInt 4 22)
-    hh <- liftEffect (randomInt (-14) 6)
-    settle [ RBI.BSetPush 0 bd, RBI.BSetPush 1 sd, RBI.BSetPush 2 hh, RBI.BSetPush 3 hh ]
-
-  -- The pad's own SVG mousemove fires whenever the cursor crosses it with a
-  -- button held — including mid-knob-drag. Guard on `dragging`: a knob drag owns
-  -- the pointer, so the pad ignores moves until that drag ends.
-  PadAt cx cy btns -> do
-    st <- H.get
-    when (btns == 1 && isNothing st.dragging) do
-      { x, y } <- liftEffect $ Pointer.padNorm padId cx cy
-      H.modify_ \s ->
-        let
-          b1 = M.setY (round ((1.0 - y) * 255.0)) (M.setX (round (x * 255.0)) s.bal)
-          moved = b1.x /= s.bal.x || b1.y /= s.bal.y
-        in
-          s { bal = if moved then M.clearRatchets b1 else b1 }
-
-  -- Pad pointer-up: the X/Y were applied live during the drag; broadcast the settled
-  -- values so the rig lands on the same cursor. (Two absolute setters, one tag.)
-  PadRelease -> do
-    st <- H.get
-    broadcastBInput (RBI.BSetX st.bal.x)
-    broadcastBInput (RBI.BSetY st.bal.y)
-
-  StartDrag kind startVal -> do
-    sid <- setupDrag
-    H.modify_ _ { dragging = Just { kind, startY: 0, startVal }, dragSub = Just sid }
   DragMove clientY -> do
     st <- H.get
     case st.dragging of
@@ -577,14 +441,6 @@ handleAction = case _ of
         | otherwise -> do
             let dist = d.startY - clientY
             case d.kind of
-              DKnob target ->
-                let r = targetRange target
-                    delta = round (toNumber dist * toNumber (r.hi - r.lo) / 200.0)
-                    newVal = clamp r.lo r.hi (d.startVal + delta)
-                in H.modify_ \s -> s { bal = applyKnob target newVal s.bal }
-              DCell inst step ->
-                let newVal = clamp 1 8 (d.startVal + round (toNumber dist / 22.0))
-                in H.modify_ \s -> s { bal = M.setRatchetAt inst step newVal s.bal }
               -- up or down on a hit shapes its velocity, a unit a pixel, and
               -- the whole selection's with it if the hit is in it; the strip
               -- shows it as it moves
@@ -601,11 +457,6 @@ handleAction = case _ of
   DragEnd -> do
     st <- H.get
     for_ st.dragSub H.unsubscribe
-    -- Live knob sync: broadcast the SETTLED gesture to the rig as a tick-tagged
-    -- BInput. reef_balistes_voice applies it (via the shared reef applyBInput) on the
-    -- tagged model step, so the rig follows the edit. Absolute idempotent setters, so
-    -- replaying the settled value lands the rig exactly where the drag settled.
-    for_ (st.dragging >>= \d -> dragToBInput d.kind st.bal) broadcastBInput
     H.modify_ _ { dragging = Nothing, dragSub = Nothing, paint = Nothing, pressFill = Nothing }
     case st.dragging, st.paint of
       -- a press and release on a hit, without moving, removes it
@@ -618,19 +469,6 @@ handleAction = case _ of
       _, _ -> pure unit
 
   BankNow -> captureNow
-  -- Bank the named brain, whether or not it is the sounding one — the glyph you
-  -- click lives in that brain's own band, so it must bank what THAT band shows.
-  BankBrain target -> do
-    s <- H.get
-    case printTri <$> triOf s target of
-      Nothing -> pure unit
-      Just text -> do
-        when (isNothing (indexOfContent text s.presets)) $
-          H.modify_ \st -> st { presets = st.presets <> [ newPreset text Nothing ] }
-        -- `identity` is the parked identity of the SOUNDING brain, so only move it
-        -- when we banked that one; banking a ghosted band must not claim the chip.
-        when (sameBrain s.active target) (H.modify_ _ { identity = Just text })
-        persist
 
   SetLane t -> do
     H.modify_ _ { lane = t }
@@ -651,28 +489,13 @@ handleAction = case _ of
   DeletePreset i -> do
     H.modify_ (deletePresetAt i)
     persist
-  -- FLAT goes to the rig as four pushes, as a knob's settled value does
-  FlatGroove -> H.gets _.bal >>= \b -> settle (pushes (M.flatPush b).push)
-  -- switching pattern just changes which branch the next Step takes; hits are
-  -- one-shot, so nothing to silence.
-  -- switching pattern changes which branch the next Step takes; once pushed, make the
-  -- rig follow the selection too (a fixed pattern swaps in place; Grids re-hands-off).
-  SelectPattern a -> do
-    -- a deliberate tab / library selection clears any ephemeral recalled snapshot,
-    -- returning the RYTM tab to its library index.
-    -- Picking the RYTM brain also fixes the SELECTION, so `fixedSel` and the
-    -- output agree whenever RYTM is live. Choosing another brain leaves
-    -- `fixedSel` alone — the RYTM band keeps showing (and editing) its rhythm
-    -- while ghosted.
-    H.modify_ \s -> s
-      { active = a, scratchFixed = Nothing
-      , fixedSel = case a of
-          AFixed i -> i
-          _ -> s.fixedSel }
-    st <- H.get
-    when (st.sounding == Rig) case a of
-      AFixed _ -> repushFixed
-      AGrids -> pushHandoff st
+  -- switching pattern changes what the next Step plays; hits are one-shot, so
+  -- nothing to silence. Once pushed, the rig swaps the rhythm in place too.
+  SelectPattern i -> do
+    -- a deliberate selection clears any ephemeral recalled snapshot, and fixes
+    -- the SELECTION too, so what is shown and what sounds agree.
+    H.modify_ _ { active = i, scratchFixed = Nothing, fixedSel = i }
+    repushFixed
   ToggleUnfold -> H.modify_ \s -> s { unfolded = not s.unfolded }
   -- A press on a cell (AC, 2026-10-14): on an empty cell it adds a hit and
   -- paints along the row; on a hit, what it does waits for the pointer (see
@@ -800,21 +623,13 @@ handleAction = case _ of
   NudgeLength d -> do
     st <- H.get
     for_ (selectedPattern st) \p -> resizeRhythm (P.resizeTo (p.steps + d))
-  -- Grids pushed to RYTM: what it plays, baked into a new rhythm and selected
-  -- there, to edit, lengthen and fill; what is playing does not change.
-  PushToRytm -> do
-    H.modify_ \s ->
-      let n = length s.presets
-          p = M.bake ("grids " <> show s.bal.x <> "·" <> show s.bal.y) s.bal
-      in s { presets = s.presets <> [ presetOfRhythm p ], fixedSel = n, scratchFixed = Nothing, selected = [] }
-    persist
   -- a fresh empty rhythm, selected and UNFOLDED so all 16 lanes show.
   NewPattern -> do
     H.modify_ \s ->
       let n = length s.presets
           p = P.emptyPattern ("pattern " <> show (length (rhythmEntries s) + 1)) 32
       in s { presets = s.presets <> [ presetOfRhythm p ]
-           , active = AFixed n, fixedSel = n, unfolded = true, selected = [] }
+           , active = n, fixedSel = n, unfolded = true, selected = [] }
     persistLib
   -- A lane's head was clicked: one hit of it, where the routing sends it. In
   -- Atlantis the rig plays it (`balistes-hit`), through the table it holds, so
@@ -834,101 +649,17 @@ handleAction = case _ of
     -- The routing table first, so the handoff's first hit already goes where
     -- the table says.
     pushRouting
-    -- Lockstep HANDOFF: project the frontend Balistes state to a BalSim (the shared
-    -- serializable subset), encode with the reef codec, and push it phase-aligned to
-    -- the rig. reef_balistes_voice decodes with the SAME codec (decodeBalSim) and runs
-    -- the SAME stepBal + renderStep, holding the pushed state until absolute step
-    -- nextModelStep so the browser and the rig, through one routing table, play it on the same
-    -- step — no handoff flam. The Balistes grid is fixed 1/16 → stepBeats 0.25.
+    -- The whole pattern, encoded with the reef codec: reef_balistes_voice
+    -- decodes it with the same codec and evals the same renderFixed on the
+    -- absolute step, so no phase-hold is needed.
     st <- H.get
-    case st.active of
-      -- Fixed rhythm: push the whole pattern (stateless, no phase-hold needed).
-      AFixed _ -> when (st.sounding == Rig) $ for_ (activePattern st) \pat ->
-        for_ st.binnacle \bin ->
-          toRigVoice bin ("balistes-fixed " <> encodeFixed (P.toWire pat))
-      -- Grids: the phase-aligned BalSim handoff.
-      AGrids -> pushHandoff st
+    when (st.sounding == Rig) $ for_ (activePattern st) \pat ->
+      for_ st.binnacle \bin ->
+        toRigVoice bin ("balistes-fixed " <> encodeFixed (P.toWire pat))
   SetClickMode m -> H.modify_ _ { clickMode = m }
   OpenLaneEdit -> H.modify_ _ { laneEditOpen = true }
   CloseLaneEdit -> H.modify_ _ { laneEditOpen = false }
   NoOp -> pure unit
-
--- | Project the frontend Balistes record onto the shared `BalSim` — the lockstep
--- | subset (engine state + render overlay). Snapshots/sequence stay frontend-only.
-balSimOf :: M.Balistes -> Sim.BalSim
-balSimOf b =
-  { x: b.x, y: b.y, densBd: b.densBd, densSd: b.densSd, densHh: b.densHh
-  , randomness: b.randomness, step: b.step, perts: b.perts, rng: b.rng
-  , open: b.open, push: b.push, ratchet: b.ratchet }
-
--- | Steps to defer a synced gesture: tagged for currentStep + this. It must clear
--- | the rig voice's 200ms scheduling lookahead (~1.6 steps @120bpm) BY A MARGIN, plus
--- | the frontend's own ~120ms lookahead and clock-read staleness — otherwise the rig
--- | has already committed the tagged step and applies the gesture a step LATE. That's
--- | inaudible for idempotent setters (a knob one step late looks the same), but a
--- | step-SHIFTING gesture (Reset) offsets the pattern permanently. 4 steps (~500ms
--- | @120bpm) clears both lookaheads with room; safe to ~180bpm.
-inputBufferSteps :: Int
-inputBufferSteps = 4
-
--- | The current sounding model step from the shared Link beat (Balistes grid is
--- | fixed 1/16 → 0.25 beats/step). Matches reef_balistes_voice's trunc(beat/0.25).
--- | Read from the clock when it is needed rather than kept in state: keeping it
--- | current meant writing state, and so re-rendering, eight times a second.
-currentStep :: forall o m. MonadAff m => H.HalogenM State Action () o m Int
-currentStep = do
-  st <- H.get
-  case st.binnacle of
-    Just bin -> do
-      r <- liftEffect $ Clock.read (Binnacle.clock bin)
-      pure (floor (r.beat / 0.25))
-    Nothing -> pure (floor (st.clockBeat / 0.25))
-
--- | Format a tick-tagged BInput for the wire, tagged a few steps ahead of `step`
--- | so the rig applies it on the same model step the frontend is heading toward.
-balInputMsg :: Int -> RBI.BInput -> String
-balInputMsg step input =
-  "balistes-input " <> encodeBTagged { tick: step + inputBufferSteps, input }
-
--- | Broadcast a settled gesture to the rig as a tick-tagged BInput (no-op if no rig
--- | is connected). The frontend has already applied it locally; the rig applies it
--- | (via the shared applyBInput) on the tagged step and converges.
--- | Apply settled values at once, as a pad or knob drag does, and send them to
--- | the rig.
-settle :: forall o m. MonadAff m => Array RBI.BInput -> H.HalogenM State Action () o m Unit
-settle setters = do
-  H.modify_ \s -> s { bal = foldl (flip RBI.applyBInput) s.bal setters }
-  for_ setters broadcastBInput
-
--- | Dice's densities (AC, 2026-10-14): anywhere on the knob 0..255 one roll in
--- | three, otherwise in the range that reliably grooves (BD busy, SD and HH freer).
-rollDensities :: Effect { bd :: Int, sd :: Int, hh :: Int }
-rollDensities = ado
-  bd <- roll 150 235
-  sd <- roll 110 210
-  hh <- roll 120 230
-  in { bd, sd, hh }
-  where
-  roll lo hi = do
-    wide <- randomInt 0 2
-    if wide == 0 then randomInt 0 255 else randomInt lo hi
-
--- | A push array (BD, SD, HH, OH) as the four inputs that set it.
-pushes :: Array Int -> Array RBI.BInput
-pushes = mapWithIndex RBI.BSetPush
-
--- | The Dilla dice's colour: a plum, apart from the three lanes' own.
-dillaColor :: String
-dillaColor = "#7a3f6a"
-
-broadcastBInput :: forall o m. MonadAff m => RBI.BInput -> H.HalogenM State Action () o m Unit
-broadcastBInput input = do
-  st <- H.get
-  now <- currentStep
-  -- Rig-send only in ATLANTIS (onRig = not audible); SOLO is silent to the rig.
-  -- Not while following a line: the rig is playing the line, not this.
-  when (st.sounding == Rig && isNothing st.follow) $ for_ st.binnacle \bin ->
-    liftEffect $ Transport.send (Binnacle.socket bin) (balInputMsg now input)
 
 -- | Say something to the rig's Balistes voice. Whatever the page says to it
 -- | (a pushed beat, a stop) takes the voice off any `balistes $` line, so the
@@ -938,78 +669,42 @@ toRigVoice bin line = do
   H.modify_ _ { follow = Nothing, followQueue = [] }
   liftEffect $ Transport.send (Binnacle.socket bin) line
 
--- | Push the phase-aligned handoff: the whole BalSim stamped with nextModelStep, so
--- | the rig holds it until that step. Used by the Push button and by snapshot recall
--- | (a whole-kit jump, which the handoff is the natural fit for).
-pushHandoff :: forall o m. MonadAff m => State -> H.HalogenM State Action () o m Unit
-pushHandoff st =
-  -- ATLANTIS only. Called by SyncToRig (the entering-ATLANTIS handoff, where audible
-  -- is already false) and by snapshot recall (a no-op in SOLO — no rig leak).
-  when (st.sounding == Rig && isNothing st.follow) $ for_ st.binnacle \bin ->
-    toRigVoice bin
-      ("balistes-sim-at " <> show st.nextModelStep <> " 0.25 " <> encodeBalSim (balSimOf st.bal))
-
--- | Capture the CURRENTLY ACTIVE brain's playing-state into a `TriSnapshot`, so one
--- | bank sequences Grids / Rytm / Tidal intermingled. Stores the whole artefact
--- | (not a reference), so a snapshot survives library edits and can be pushed to the
--- | rig verbatim. `Nothing` only if a RYTM tab has no pattern in view.
+-- | The rhythm in view, as a `TriSnapshot`: what capture banks and what the
+-- | band's glyph names. `Nothing` when no rhythm is selected.
 captureTri :: State -> Maybe TriSnapshot
-captureTri s = triOf s s.active
+captureTri s = TSFixed <$> selectedPattern s
 
--- | A named brain's snapshot, INDEPENDENT of which one is sounding. Every band
--- | shows its own live glyph, so all three must be hashable at once.
--- |
--- | Only possible since the `activePattern`/`selectedPattern` split: RYTM's state
--- | used to be readable solely when RYTM was the live brain (`AFixed i` carried
--- | both "sounding" and "selected"), so a ghosted RYTM band had nothing to hash.
-triOf :: State -> Active -> Maybe TriSnapshot
-triOf s = case _ of
-  AGrids -> Just (TSGrids (M.captureSnapshot s.bal))
-  AFixed _ -> TSFixed <$> selectedPattern s
-
--- | Restore a `TriSnapshot`: switch the active tab to its brain, restore that
--- | brain's state, and — when rig-authoritative — push the matching handoff so the
--- | rig follows. The rig side re-modes in place on balistes-sim-at / -fixed, so a
--- | mid-sequence Grids→Rytm march is just two pushes, no gap.
--- | `TSFixed` restores EPHEMERALLY (scratchFixed), never touching the library. Does
+-- | Restore a `TriSnapshot` and — when rig-authoritative — push it so the rig
+-- | follows (the voice swaps the rhythm in place).
+-- | It restores EPHEMERALLY (scratchFixed), never touching the library. Does
 -- | NOT set `identity` — the caller (`recallPreset`) parks it on the preset's text.
 recallSnap :: forall o m. MonadAff m => TriSnapshot -> H.HalogenM State Action () o m Unit
 recallSnap = case _ of
-  TSGrids gsnap -> do
-    H.modify_ \s -> s { active = AGrids, scratchFixed = Nothing, bal = M.applySnapshot gsnap s.bal }
-    H.get >>= pushHandoff
   TSFixed pat -> do
     -- Highlight the library chip that matches the snapshot BY NAME (the identity the
     -- user reasons about — "funk 100"), so the switcher agrees with what's playing.
     -- Playback still comes from `scratchFixed` (the frozen artefact). No match → 0.
     st <- H.get
     let idx = fromMaybe 0 (map fst (find (\(Tuple _ q) -> q.name == pat.name) (rhythmEntries st)))
-    H.modify_ _ { active = AFixed idx, scratchFixed = Just pat }
+    H.modify_ _ { active = idx, scratchFixed = Just pat }
     st2 <- H.get
     when (st2.sounding == Rig && isNothing st2.follow) $ for_ st2.binnacle \bin ->
       toRigVoice bin ("balistes-fixed " <> encodeFixed (P.toWire pat))
--- | Show what the rig's line plays from `now.step`: the saved beat its word
--- | names, as the rig plays it (a rhythm from that step, a Grids beat from the
--- | engine state the rig sent), or a rest for `~` or a word with no beat.
--- | The chip and the drawer's bold row follow `identity`. Heard late (the
--- | line's first event, announced as the rig starts it), a Grids engine is
--- | run on to step `at`, where the rig's is.
-showNow :: Int -> Follow.Now -> State -> State
-showNow at now s = case find (\p -> elem now.word (wordsOf p)) s.presets of
-  Just p | Just named <- p.name -> case parseTri p.content, now.grids of
-    Just (TSGrids _), Just engine ->
-      s { active = AGrids, scratchFixed = Nothing, bal = catchUp (at - now.step) engine, identity = Just p.content, follow = Just { from: now.step, rest: false } }
-    Just (TSFixed _), _ | Just pat <- rhythmOfContent named p.content ->
-      let idx = fromMaybe 0 (map fst (find (\(Tuple _ q) -> q.name == pat.name) (rhythmEntries s)))
-      in s { active = AFixed idx, scratchFixed = Just pat, identity = Just p.content, follow = Just { from: now.step, rest: false } }
-    _, _ -> rest
-  _ -> rest
-  where
-  rest = s { identity = Nothing, follow = Just { from: now.step, rest: true } }
-  catchUp n b = if n <= 0 then b else catchUp (n - 1) (M.tick b).bal
+-- | Show what the rig's line plays from `now.step`: the saved rhythm its word
+-- | names, as the rig plays it from that step, or a rest for `~` or a word
+-- | with no rhythm (a retired Grids beat among them).
+-- | The chip and the drawer's bold row follow `identity`.
+showNow :: Follow.Now -> State -> State
+showNow now s = case find (\p -> elem now.word (wordsOf p)) s.presets of
+  Just p | Just named <- p.name, Just pat <- rhythmOfContent named p.content ->
+    let idx = fromMaybe 0 (map fst (find (\(Tuple _ q) -> q.name == pat.name) (rhythmEntries s)))
+    in s { active = idx, scratchFixed = Just pat, identity = Just p.content, follow = Just { from: now.step, rest: false } }
+  _ -> s { identity = Nothing, follow = Just { from: now.step, rest: true } }
 
 -- | Recall preset `i`: parse its content to a `TriSnapshot`, restore it, and park
 -- | the identity chip on the preset's text (glyph SOLID; ghosts on divergence).
+-- | A retired Grids beat does not parse, so recalling one does nothing (its
+-- | row in the drawer says why).
 recallPreset :: forall o m. MonadAff m => Int -> H.HalogenM State Action () o m Unit
 recallPreset i = do
   st <- H.get
@@ -1020,17 +715,6 @@ recallPreset i = do
       Just snap -> do
         recallSnap snap
         H.modify_ _ { identity = Just p.content }
-
--- | Map a settled drag to the BInput that reproduces it on the rig: the four
--- | knob kinds and ratchets.
-dragToBInput :: DragKind -> M.Balistes -> Maybe RBI.BInput
-dragToBInput kind b = case kind of
-  DKnob (KDens i) -> Just (RBI.BSetDensity i (M.densityOf i b))
-  DKnob KRand -> Just (RBI.BSetRandomness b.randomness)
-  DKnob (KPush i) -> Just (RBI.BSetPush i (M.pushOf i b))
-  DKnob KOpen -> Just (RBI.BSetOpen (M.openOf b))
-  DCell inst step -> Just (RBI.BSetRatchet inst step (M.ratchetAt b inst step))
-  DHit _ _ -> Nothing
 
 -- | Delete preset `i` from the bank.
 deletePresetAt :: Int -> State -> State
@@ -1056,7 +740,7 @@ publishRhythms :: forall o m. MonadAff m => H.HalogenM State Action () o m Unit
 publishRhythms = do
   st <- H.get
   for_ st.stageRhythms \seen -> for_ st.binnacle \bin -> do
-    let now = Stage.bankRhythms st.bal st.presets
+    let now = Stage.bankRhythms st.presets
     unless (Map.isEmpty now) do
       liftEffect $ for_ (StageCopy.lines Stage.stagePrefix seen now) (Transport.send (Binnacle.socket bin))
       H.modify_ _ { stageRhythms = Just now }
@@ -1067,16 +751,14 @@ persistLib = persist *> repushFixed
 
 -- | After a fixed-rhythm edit, re-push the active pattern to the rig so live cell /
 -- | velocity / condition edits reach it. The voice swaps the pattern IN PLACE
--- | (set_pattern — no restart). Guarded on `pushed` so an edit never silently starts
--- | the rig; a no-op in Grids mode or with no rig connected.
+-- | (set_pattern — no restart). Guarded on `Rig` so an edit never silently starts
+-- | the rig; a no-op with no rig connected.
 repushFixed :: forall o m. MonadAff m => H.HalogenM State Action () o m Unit
 repushFixed = do
   st <- H.get
-  when (st.sounding == Rig && isNothing st.follow) case st.active of
-    AFixed _ -> for_ (activePattern st) \pat ->
-      for_ st.binnacle \bin ->
-        toRigVoice bin ("balistes-fixed " <> encodeFixed (P.toWire pat))
-    AGrids -> pure unit
+  when (st.sounding == Rig && isNothing st.follow) $ for_ (activePattern st) \pat ->
+    for_ st.binnacle \bin ->
+      toRigVoice bin ("balistes-fixed " <> encodeFixed (P.toWire pat))
 
 -- | What the nav shows instead of a channel number: how many drum lanes are
 -- | routed somewhere, and — loudly — how many have a leg whose port is missing.
@@ -1097,8 +779,8 @@ routingHealth s =
        else show routed <> " lanes routed"
 
 -- | The note that names each drum lane: `canonKit` in order. Lanes are kit
--- | positions, so the note IS the lane, which is why all three brains share
--- | one table.
+-- | positions, so the note IS the lane, which is why every rhythm shares one
+-- | table.
 kitNotes :: Array Int
 kitNotes = map _.note P.canonKit
 
@@ -1203,7 +885,7 @@ thawed s = case s.scratchFixed of
       copy = pat { name = (if pat.name == "" then "rhythm" else pat.name) <> " (edited)" }
     in
       s { presets = s.presets <> [ presetOfRhythm copy ]
-        , active = AFixed n, fixedSel = n, scratchFixed = Nothing, selected = [] }
+        , active = n, fixedSel = n, scratchFixed = Nothing, selected = [] }
 
 resizeRhythm :: forall o m. MonadAff m => (P.FixedPattern -> P.FixedPattern) -> H.HalogenM State Action () o m Unit
 resizeRhythm f = do
@@ -1279,32 +961,8 @@ setupDrag =
 -- render
 -- ---------------------------------------------------------------------------
 
--- | **The three brains, all on screen at once** (AC, 2026-08-06).
--- |
--- | Balistes runs three drum brains — GRIDS (the MI-Grids morph engine), RYTM
--- | (user rhythms) and TIDAL (the POLYTRIG jack rack) — and exactly ONE of them
--- | sounds: `Step` fires `case st.active of` to ch10, and `repushFixed` hands off
--- | the same way. `active` is an OUTPUT selector.
--- |
--- | It used to be presented as a tab bar, which is a navigation control. That
--- | hid the mutual exclusivity behind a metaphor that denies it — three tabs read
--- | as three separate tools you visit, not one output you choose. And it cost
--- | three full-screen layouts to show three things that each used a fraction of
--- | the width.
--- |
--- | So: one surface, three horizontal BANDS, the two that aren't sounding
--- | GHOSTED. The ghost is the honest rendering of `active` — you can see all
--- | three states at once and which one is live, and switching is a click on the
--- | band itself rather than a trip through a tab.
--- |
--- | Ghosted bands stay FULLY INTERACTIVE (no `pointer-events:none`): editing a
--- | pattern before you switch to it is exactly the move you want mid-set. The
--- | dimming says "not sounding", not "not available".
--- |
--- | What paid for the space: the 196px BALISTES transport column (its readouts
--- | are now inline in the nav, and TEMPO duplicated the shell's BPM), the three
--- | per-brain help-text columns (NOTE, ROUTES, and the transport's prose — all
--- | static), and the 14-chip rhythm library wall (now the preset modal).
+-- | One surface: the nav, the RYTM band (the selected rhythm, edited in place)
+-- | and the lane editor.
 render :: forall m. State -> H.ComponentHTML Action () m
 render s =
   HH.div
@@ -1318,7 +976,7 @@ render s =
         [ style "flex:1 1 auto;min-height:0;display:flex;align-items:stretch" ]
         [ HH.div
             [ style "flex:1 1 auto;min-width:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:10px 14px 14px" ]
-            [ mutableBand s, gridsBand s ]
+            [ rytmBand s ]
         ]
     , laneEditModal s
     ]
@@ -1380,7 +1038,7 @@ presetToken s i p =
       g = G.glyphFromAlias alias
       auditioning = s.clickMode == Audition
       act = if auditioning
-              then (if isRhythm p then SelectPattern (AFixed i) else RecallPreset i)
+              then (if isRhythm p then SelectPattern i else RecallPreset i)
               else InsertLaneToken alias
   in HH.button
       [ HE.onClick \_ -> act
@@ -1412,25 +1070,21 @@ navBar s =
       , navReadout ("bar " <> show s.clockBar <> " · " <> pad2 (s.playStep + 1) <> "/32")
       ] <> (if Web.onTheWeb then [] else [ navReadout (routingHealth s), navReadout s.midiName ]) )
 
--- | **One live glyph per BAND, three visible at all times** (AC, 2026-08-07).
--- |
--- | Each band shows the content glyph of ITS OWN brain — recomputed every render
--- | from `triOf`, so identical state always shows the identical pair. Position
--- | carries the machine: a badge letter would say the same thing in less legible
--- | ink, and you learn `🚚☂️ = Grids` by having banked it in the Grids band.
+-- | **The band's live glyph** (AC, 2026-08-07): the content glyph of the
+-- | rhythm in view, recomputed every render, so identical state always shows
+-- | the identical pair.
 -- |
 -- | Gold = this exact content is not banked; grey = it is. Click banks it, so the
 -- | glyph is the name the thing WILL have, shown before you commit to it — the
--- | gesture is recognition rather than naming. Works on a ghosted band: building
--- | the next beat while the current one plays is the point of showing all three.
-bandGlyph :: forall m. State -> Active -> H.ComponentHTML Action () m
-bandGlyph s target = case printTri <$> triOf s target of
+-- | gesture is recognition rather than naming.
+bandGlyph :: forall m. State -> H.ComponentHTML Action () m
+bandGlyph s = case printTri <$> captureTri s of
   Nothing -> HH.text ""
   Just text ->
     let g = G.glyphOf text
         banked = isJust (indexOfContent text s.presets)
     in HH.button
-        [ HE.onClick \_ -> BankBrain target
+        [ HE.onClick \_ -> BankNow
         , HP.title (if banked then "this exact state is banked under this glyph"
                               else "unsaved — click to bank this state under its glyph")
         , style $ "display:flex;align-items:center;gap:5px;padding:2px 8px;border-radius:5px;cursor:pointer;"
@@ -1451,68 +1105,27 @@ navReadout txt =
 -- The bands
 -- ---------------------------------------------------------------------------
 
--- One brain's band: a header (name · live dot · that brain's own inline
--- controls) over its body, ghosted when it isn't the sounding brain. Clicking
--- the header makes it live.
-band
-  :: forall m
-   . State
-  -> Active
-  -> String
-  -> Array (H.ComponentHTML Action () m)
-  -> H.ComponentHTML Action () m
-  -> H.ComponentHTML Action () m
-band s target label extras body =
-  let live = sameBrain s.active target
-  in HH.div
-      [ style $ "flex:0 0 auto;border-radius:9px;border:1px solid " <> (if live then "#00000026" else "#00000012")
-          <> ";background:" <> (if live then "linear-gradient(#dcd8c9,#d2cdbe)" else "#00000008")
-          <> ";padding:8px 12px 10px;transition:opacity 120ms ease;"
-          <> (if live then "" else "opacity:0.45") ]
-      [ HH.div [ style "display:flex;align-items:center;gap:12px;margin-bottom:7px;flex-wrap:wrap" ]
-          ( [ HH.button
-                [ HE.onClick \_ -> SelectPattern target
-                , HP.title (if live then "sounding on ch10" else "make this the sounding brain")
-                , style $ "display:flex;align-items:center;gap:7px;border:none;background:none;cursor:pointer;padding:0;"
-                    <> engrave <> ";font-size:12px;letter-spacing:0.14em;color:#3f3c33" ]
-                [ HH.span
-                    [ style $ "width:8px;height:8px;border-radius:50%;"
-                        <> (if live then "background:#b8975a;box-shadow:0 0 6px #b8975a" else "background:#00000022") ]
-                    []
-                , HH.text label
-                ]
-            , bandGlyph s target
-            ] <> extras )
-      , body
-      ]
-
--- `Active` carries the RYTM index, so a plain `==` would say a band isn't live
--- merely because a different rhythm is selected. Compare the BRAIN.
-sameBrain :: Active -> Active -> Boolean
-sameBrain a b = case a, b of
-  AGrids, AGrids -> true
-  AFixed _, AFixed _ -> true
-  _, _ -> false
-
-mutableBand :: forall m. State -> H.ComponentHTML Action () m
-mutableBand s =
-  band s AGrids "GRIDS" [ xyReadout, armBtn "PUSH TO RYTM" false PushToRytm ]
-    ( HH.div [ style "display:flex;align-items:flex-start;gap:16px" ]
-        [ HH.div [ style "flex:0 0 200px;height:200px" ] [ padSvg s ]
-        , knobStack s
-        , HH.div [ style "flex:1 1 auto;min-width:0" ] [ heatSvg s ]
-        ] )
-  where
-  xyReadout =
-    HH.span [ style $ engrave <> ";font-size:8px;opacity:0.6" ]
-      [ HH.text ("X " <> show s.bal.x <> " · Y " <> show s.bal.y) ]
-
-gridsBand :: forall m. State -> H.ComponentHTML Action () m
-gridsBand s =
-  band s (AFixed s.fixedSel) "RYTM" extras
-    ( case selectedPattern s of
+-- The band: a header (its name, which plays the selected rhythm when clicked,
+-- and its inline controls) over the grid.
+rytmBand :: forall m. State -> H.ComponentHTML Action () m
+rytmBand s =
+  HH.div
+    [ style "flex:0 0 auto;border-radius:9px;border:1px solid #00000026;background:linear-gradient(#dcd8c9,#d2cdbe);padding:8px 12px 10px" ]
+    [ HH.div [ style "display:flex;align-items:center;gap:12px;margin-bottom:7px;flex-wrap:wrap" ]
+        ( [ HH.button
+              [ HE.onClick \_ -> SelectPattern s.fixedSel
+              , HP.title "play the selected rhythm"
+              , style $ "display:flex;align-items:center;gap:7px;border:none;background:none;cursor:pointer;padding:0;"
+                  <> engrave <> ";font-size:12px;letter-spacing:0.14em;color:#3f3c33" ]
+              [ HH.span [ style "width:8px;height:8px;border-radius:50%;background:#b8975a;box-shadow:0 0 6px #b8975a" ] []
+              , HH.text "RYTM"
+              ]
+          , bandGlyph s
+          ] <> extras )
+    , case selectedPattern s of
         Nothing -> HH.div [ style $ engrave <> ";font-size:9px;opacity:0.5" ] [ HH.text "NO RHYTHM SELECTED — OPEN PRESETS." ]
-        Just pat -> HH.div [ style "width:100%" ] [ fixedSvg s pat ] )
+        Just pat -> HH.div [ style "width:100%" ] [ fixedSvg s pat ]
+    ]
   where
   extras =
     -- Its name is given and changed in the Library drawer (double-click),
@@ -1573,7 +1186,7 @@ laneEditModal s =
           , HH.textarea
               [ HP.value s.lane
               , HE.onValueInput SetLane
-              , HP.placeholder "\"lo house 110\" <\"trap 140\" ~> # dilla"
+              , HP.placeholder "\"lo house 110\" <\"trap 140\" ~>"
               , style $ "width:100%;box-sizing:border-box;height:120px;resize:vertical;padding:9px 11px;"
                   <> "border:1px solid #a8a392;border-radius:6px;background:#f3f1e8;"
                   <> "font-family:\'SF Mono\',Menlo,monospace;font-size:13px;line-height:1.6;color:#1c1a12" ]
@@ -1583,14 +1196,14 @@ laneEditModal s =
           , laneScore s
           , HH.div [ style $ engrave <> ";font-size:8px;opacity:0.6;margin:9px 0 14px;line-height:1.6" ]
               [ HH.text ("NOW: " <> (if s.laneReadout == "" then "—" else s.laneReadout)) ]
-          , modalSection "BEATS" "click to append — every banked beat, all three machines"
+          , modalSection "BEATS" "click to append — every banked beat"
               (HH.div [ style "display:flex;gap:5px;flex-wrap:wrap" ]
                 (if null s.presets
                    then [ HH.span [ style $ engrave <> ";font-size:8px;opacity:0.5" ] [ HH.text "NOTHING BANKED YET" ] ]
                    else mapWithIndex (\i p -> presetToken (s { clickMode = Assemble }) i p) s.presets))
           , modalSection "STRUCTURE" "rests, alternation, transform stacks"
               (HH.div [ style "display:flex;gap:5px;flex-wrap:wrap" ]
-                (map laneToken [ "~", "<", ">", "# dilla", "# flat" ]))
+                (map laneToken [ "~", "<", ">" ]))
           , modalSection "EXAMPLES" "click to replace the expression"
               (HH.div [ style "display:flex;gap:5px;flex-wrap:wrap" ]
                 (map exampleChip laneExamples))
@@ -1621,7 +1234,6 @@ laneExamples =
   , Tuple "a ~ b ~" "with rests between them"
   , Tuple "<a b> c" "alternates a and b on successive cycles"
   , Tuple "a a a a b <~ c>" "four of a, then b, then c every other cycle"
-  , Tuple "a # dilla" "a, with the dilla push applied"
   ]
 
 laneGuide :: Array (Tuple String String)
@@ -1629,7 +1241,7 @@ laneGuide =
   [ Tuple "name" "a banked beat, by its glyph alias (click one above)"
   , Tuple "~" "a rest — the machine goes quiet for that step"
   , Tuple "<a b>" "alternation: a different member each cycle"
-  , Tuple "# verb" "a transform applied to the step (# dilla, # flat, # scale)"
+  , Tuple "# verb" "a transform applied to the step (# scale)"
   ]
 
 modalSection :: forall m. String -> String -> H.ComponentHTML Action () m -> H.ComponentHTML Action () m
