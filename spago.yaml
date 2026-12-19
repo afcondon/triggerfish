@@ -15,7 +15,7 @@ package:
     - aff
     - amphora-api
     - hawser
-    - bosun-protocol
+    - bosun-state
     - hawser-fetch
     - arrays
     - maybe
@@ -93,8 +93,8 @@ workspace:
       path: ../../../purescript-hylograph-libs/purescript-hawser
     # Bosun's description of /state, which the Dashboard reads through
     # (Triggerfish.Bosun). It describes with Hawser, declared above.
-    bosun-protocol:
-      path: ../../../ShapedSteer/bosun/protocol
+    bosun-state:
+      path: ../../../ShapedSteer/purescript-bosun-state
     hawser-fetch:
       path: ../../../purescript-hylograph-libs/purescript-hawser-fetch
     # The controllers: device profiles (the Twister's decoding, lights and

@@ -9,7 +9,7 @@
             "amphora-api",
             "arrays",
             "binnacle",
-            "bosun-protocol",
+            "bosun-state",
             "colors",
             "console",
             "const",
@@ -725,8 +725,8 @@
       "binnacle": {
         "path": "../binnacle"
       },
-      "bosun-protocol": {
-        "path": "../../../ShapedSteer/bosun/protocol"
+      "bosun-state": {
+        "path": "../../../ShapedSteer/purescript-bosun-state"
       },
       "geode-audio": {
         "path": "../../geode-web/purs/geode-audio"
@@ -886,17 +886,16 @@
         "strings"
       ]
     },
-    "bosun-protocol": {
+    "bosun-state": {
       "type": "local",
-      "path": "../../../ShapedSteer/bosun/protocol",
+      "path": "../../../ShapedSteer/purescript-bosun-state",
       "dependencies": [
         "argonaut-core",
-        "codec-argonaut",
+        "either",
         "foreign-object",
         "hawser",
         "maybe",
         "prelude",
-        "profunctor",
         "strings",
         "tuples"
       ]
@@ -913,47 +912,6 @@
         "prelude",
         "tuples",
         "unfoldable"
-      ]
-    },
-    "codec": {
-      "type": "registry",
-      "version": "6.1.0",
-      "integrity": "sha256-WzfYiZsnqHJ/K4IliEEOkLLmsKozy8c7/fbrGZHASOk=",
-      "dependencies": [
-        "bifunctors",
-        "control",
-        "invariant",
-        "prelude",
-        "profunctor",
-        "tuples"
-      ]
-    },
-    "codec-argonaut": {
-      "type": "registry",
-      "version": "10.0.0",
-      "integrity": "sha256-P6ha7D2ZaTZ+GFsm4v4lg1BgIT3XVTpU1tEGMjDDIR8=",
-      "dependencies": [
-        "argonaut-core",
-        "arrays",
-        "bifunctors",
-        "codec",
-        "control",
-        "either",
-        "foldable-traversable",
-        "foreign-object",
-        "integers",
-        "lists",
-        "maybe",
-        "ordered-collections",
-        "prelude",
-        "profunctor",
-        "record",
-        "safe-coerce",
-        "strings",
-        "tuples",
-        "type-equality",
-        "unsafe-coerce",
-        "variant"
       ]
     },
     "colors": {
