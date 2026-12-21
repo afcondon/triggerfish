@@ -19,3 +19,7 @@ public/vetula.js
 .bundle-start
 public/conspicillum.js
 public/cenote.js
+
+# PDFs of markdown are print byproducts, never committed
+docs/**/*.pdf
+kb/**/*.pdf
