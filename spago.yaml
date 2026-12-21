@@ -79,10 +79,6 @@ workspace:
     # git-tag once reef is published, like harmonia.
     reef:
       path: ../../reef
-    # The glyph substrate, extracted 2026-09-13 so Quadrat can mint the SAME
-    # identities from the same content. The registry version (published
-    # 2026-11-28), no longer by path.
-    rebus: "0.1.0"
     binnacle:
       path: ../binnacle
     # Amphora's HTTP API, described once (amphora/api); the pages ask its
@@ -125,4 +121,4 @@ workspace:
     geode-audio:
       path: ../../geode-web/purs/geode-audio
   packageSet:
-    registry: 77.13.1
+    registry: 87.4.0
