@@ -154,10 +154,16 @@ draw (Handle h) scene = hostPresent_ selector >>= if _ then go else pure false
     let els = fromMaybe [] (Map.lookup "vf-marks" res.selections)
         byData = Map.fromFoldable (map (\m -> Tuple m.key m) scene.marks)
     keyed <- traverse (\el -> (\k -> Tuple k el) <$> hatsKey_ el) els
-    Ref.write
-      (Map.fromFoldable
-         (mapMaybe (\(Tuple k el) -> map (\m -> Tuple k { el, root: m.root, pcs: m.pcs, tint: m.tint, age: m.age }) (Map.lookup k byData)) keyed))
-      h.marks
+    let drawn = mapMaybe (\(Tuple k el) -> map (\m -> Tuple k { el, root: m.root, pcs: m.pcs, tint: m.tint, age: m.age }) (Map.lookup k byData)) keyed
+    -- Tint, age and cursor are the field's own to write, here and in
+    -- `restyle`, `retrail` and `select`, and are not in the tree: HATS does
+    -- not see a change made to its elements from outside, so it could not
+    -- put one right.
+    for_ drawn \(Tuple k m) -> do
+      setAttr_ m.el "data-hi" m.tint
+      setAttr_ m.el "data-age" m.age
+      setAttr_ m.el "data-sel" (if scene.selected == Just k then "yes" else "no")
+    Ref.write (Map.fromFoldable drawn) h.marks
     Ref.write scene.selected h.selected
     startLoop (Handle h)
     pure fresh
@@ -283,7 +289,7 @@ sceneTree scene =
             edgeGroup
             { enter: Nothing, update: Just ease, exit: Nothing } ]
     , elem Group [ F.class_ "vf-marks" ]
-        [ forEachWithGUP "vf-marks" scene.marks _.key (markTree scene.selected)
+        [ forEachWithGUP "vf-marks" scene.marks _.key markTree
             { enter: Just { attrs: [ F.opacity "0" ], transition: ease.transition }
             , update: Just ease
             , exit: Nothing } ]
@@ -378,8 +384,8 @@ edgeGroup g =
     ]
     (map (\e -> elem Line [ F.x1 e.x1, F.y1 e.y1, F.x2 e.x2, F.y2 e.y2 ] []) g.lines)
 
-markTree :: Maybe String -> Mark -> Tree
-markTree selected m =
+markTree :: Mark -> Tree
+markTree m =
   let half = markBox * m.scale / 2.0
       sorted = sort (nub (map (\p -> mod p 12) m.pcs))
       ang p = (-Number.pi / 2.0) + toNumber p * (Number.pi / 6.0)
@@ -389,11 +395,6 @@ markTree selected m =
       , F.viewBox (-markBox / 2.0) (-markBox / 2.0) markBox markBox
       , F.attr "overflow" "visible"
       , F.class_ "vf-mark"
-      , F.attr "data-hi" m.tint
-      , F.attr "data-age" m.age
-      , -- words, not 0/1: a redraw eases every number, and a tweened "0.96"
-      -- (or "1.0") no longer matches the cursor's rule
-      F.attr "data-sel" (if selected == Just m.key then "yes" else "no")
       , F.opacity (if m.shown then "1" else "0")
       , F.attr "pointer-events" (if m.shown then "auto" else "none")
       ]
