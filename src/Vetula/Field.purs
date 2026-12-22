@@ -263,32 +263,32 @@ markBox = 40.0
 glyphR :: Number
 glyphR = 9.0
 
-ease :: forall a. PhaseSpec a
+ease :: PhaseSpec
 ease = { attrs: [], transition: Just ((transition (Milliseconds duration)) { easing = Just CubicInOut }) }
 
 sceneTree :: Scene -> Tree
 sceneTree scene =
   elem Group [ F.class_ "vf-root" ]
     [ elem Group [ F.class_ "vf-furniture" ]
-        [ forEachWithGUP "vf-furniture" Group
+        [ forEachWithGUP "vf-furniture"
             [ { key: "lattice", on: not scene.banks, f: scene.lattice }
             , { key: "banks", on: scene.banks, f: scene.bank } ]
             _.key
             furnitureTree
             { enter: Nothing, update: Just ease, exit: Nothing } ]
     , elem Group [ F.class_ "vf-edges" ]
-        [ forEachWithGUP "vf-edges" Group
+        [ forEachWithGUP "vf-edges"
             (map (\l -> { level: l, on: l < scene.edgeLevels, lines: filter (\e -> e.level == l) scene.edges }) [ 0, 1, 2, 3 ])
             (\g -> show g.level)
             edgeGroup
             { enter: Nothing, update: Just ease, exit: Nothing } ]
     , elem Group [ F.class_ "vf-marks" ]
-        [ forEachWithGUP "vf-marks" SVG scene.marks _.key (markTree scene.selected)
+        [ forEachWithGUP "vf-marks" scene.marks _.key (markTree scene.selected)
             { enter: Just { attrs: [ F.opacity "0" ], transition: ease.transition }
             , update: Just ease
             , exit: Nothing } ]
     , elem Group [ F.class_ "vf-beads", F.style "pointer-events: none;" ]
-        [ forEachWithGUP "vf-path-bead" SVG (pathBeads scene) _.key beadTree
+        [ forEachWithGUP "vf-path-bead" (pathBeads scene) _.key beadTree
             { enter: Just { attrs: [ F.opacity "0" ], transition: ease.transition }, update: Just ease, exit: Nothing }
         ]
     ]
