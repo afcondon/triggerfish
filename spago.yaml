@@ -69,12 +69,6 @@ package:
       - assert     # the revoicing transform laws (test/RevoiceSpec.purs)
 workspace:
   extraPackages:
-    # The theory layer. PATH-DEP during development of the Progressions-family
-    # generator (Palette / Freedom / Walk / OpenVoicing / Progression, added
-    # 2026-09-14) — those modules are not in the published 0.2.0. Back to
-    # `harmonia: 0.3.0` once it is cut, the same way reef will go.
-    harmonia:
-      path: ../../harmonia
     # Portable virtual-module engines (Phase 1: Odonus). Path-dep during dev;
     # git-tag once reef is published, like harmonia.
     reef:
@@ -85,34 +79,10 @@ workspace:
     # operations through hawser-fetch and write no path or body of their own.
     amphora-api:
       path: ../amphora/api
-    hawser:
-      path: ../../../purescript-hylograph-libs/purescript-hawser
-    # Bosun's description of /state, which the Dashboard reads through
-    # (Triggerfish.Bosun). It describes with Hawser, declared above.
-    bosun-state:
-      path: ../../../ShapedSteer/purescript-bosun-state
-    hawser-fetch:
-      path: ../../../purescript-hylograph-libs/purescript-hawser-fetch
     # The controllers: device profiles (the Twister's decoding, lights and
     # press-nudge guard) and the one Web MIDI FFI, shared with PWYF.
     helm:
       path: ../../helm
-    # Shared widget library (Vetula's Select/Modal + the Selene routing
-    # cascade menu). Now the registry release `halogen-widgets` (namespace
-    # Halogen.Widgets.*), migrated 2026-07-31 off the old path-dep
-    # hylograph-halogen-ui v0.1 (Hylograph.Halogen.UI.*).
-    # PATH-DEP for Halogen.Widgets.Drawer (0.5.0, 2026-10-05), not yet
-    # published; back to the registry once it is.
-    halogen-widgets:
-      path: ../../../purescript-halogen-widgets
-    # The signal-flow chart's Sankey. PATH-DEP on hylograph-layout's main
-    # (nodeLayer, nodeSort, Sankey.Lanes; merged 2026-10-05), which is not in
-    # any published release; back to the registry once it is cut. hylograph-layout's own main pins
-    # hylograph-graph by path for the same reason, so that comes along too.
-    hylograph-layout:
-      path: ../../../purescript-hylograph-libs/purescript-hylograph-layout
-    hylograph-graph:
-      path: ../../../purescript-hylograph-libs/purescript-hylograph-graph
     # The Geode firmwares (Mutable Instruments alt firmwares compiled to WASM)
     # as AudioWorklet instruments. geode-web is READ-ONLY here: developed on
     # the Mini, pulled for new voices; its INTERFACE.md is the contract and its

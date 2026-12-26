@@ -764,32 +764,11 @@
       "binnacle": {
         "path": "../binnacle"
       },
-      "bosun-state": {
-        "path": "../../../ShapedSteer/purescript-bosun-state"
-      },
       "geode-audio": {
         "path": "../../geode-web/purs/geode-audio"
       },
-      "halogen-widgets": {
-        "path": "../../../purescript-halogen-widgets"
-      },
-      "harmonia": {
-        "path": "../../harmonia"
-      },
-      "hawser": {
-        "path": "../../../purescript-hylograph-libs/purescript-hawser"
-      },
-      "hawser-fetch": {
-        "path": "../../../purescript-hylograph-libs/purescript-hawser-fetch"
-      },
       "helm": {
         "path": "../../helm"
-      },
-      "hylograph-graph": {
-        "path": "../../../purescript-hylograph-libs/purescript-hylograph-graph"
-      },
-      "hylograph-layout": {
-        "path": "../../../purescript-hylograph-libs/purescript-hylograph-layout"
       },
       "reef": {
         "path": "../../reef"
@@ -931,8 +910,9 @@
       ]
     },
     "bosun-state": {
-      "type": "local",
-      "path": "../../../ShapedSteer/purescript-bosun-state",
+      "type": "registry",
+      "version": "0.1.0",
+      "integrity": "sha256-SYqizpE4ZN39/v1js3e4wedyTc9mQKMylNAyQ3SOqEA=",
       "dependencies": [
         "argonaut-core",
         "either",
@@ -1416,8 +1396,9 @@
       ]
     },
     "halogen-widgets": {
-      "type": "local",
-      "path": "../../../purescript-halogen-widgets",
+      "type": "registry",
+      "version": "0.6.1",
+      "integrity": "sha256-ewGuE+Qp4Z9kpJ9mwR3TD5RKunnBpL9RJG4/aEiREic=",
       "dependencies": [
         "aff",
         "arrays",
@@ -1440,8 +1421,9 @@
       ]
     },
     "harmonia": {
-      "type": "local",
-      "path": "../../harmonia",
+      "type": "registry",
+      "version": "0.3.1",
+      "integrity": "sha256-BtKw+Ra7fcAAO9d4DR3568PqWGmJYTH1TgSmoetlTjY=",
       "dependencies": [
         "arrays",
         "foldable-traversable",
@@ -1452,8 +1434,9 @@
       ]
     },
     "hawser": {
-      "type": "local",
-      "path": "../../../purescript-hylograph-libs/purescript-hawser",
+      "type": "registry",
+      "version": "0.1.1",
+      "integrity": "sha256-LkH4baZX4TlJWx2KnuuH/adjBNxgJ6HZ1c0lbkHepNo=",
       "dependencies": [
         "argonaut-core",
         "arrays",
@@ -1472,8 +1455,9 @@
       ]
     },
     "hawser-fetch": {
-      "type": "local",
-      "path": "../../../purescript-hylograph-libs/purescript-hawser-fetch",
+      "type": "registry",
+      "version": "0.1.0",
+      "integrity": "sha256-ue44GCefb3StnLQZSZYL6q2k2qHRpXO8d+nLncVpXGw=",
       "dependencies": [
         "aff",
         "effect",
@@ -1504,8 +1488,9 @@
       ]
     },
     "hylograph-graph": {
-      "type": "local",
-      "path": "../../../purescript-hylograph-libs/purescript-hylograph-graph",
+      "type": "registry",
+      "version": "0.3.3",
+      "integrity": "sha256-nE+HS/ear0TG9GWGSghafKiNFpAW+fCGppWEYriotjo=",
       "dependencies": [
         "arrays",
         "either",
@@ -1523,8 +1508,9 @@
       ]
     },
     "hylograph-layout": {
-      "type": "local",
-      "path": "../../../purescript-hylograph-libs/purescript-hylograph-layout",
+      "type": "registry",
+      "version": "0.7.1",
+      "integrity": "sha256-/PH/d6d0J5DOLFXNMT46qL/J2gkT8lCsdasJnCvpJDs=",
       "dependencies": [
         "arrays",
         "either",
